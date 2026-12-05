@@ -1,0 +1,1030 @@
+import { Pool, PoolConfig } from "pg";
+import {
+  User,
+  Attempt,
+  Question,
+  CreateQuestionInput,
+  QuestionnaireResult,
+  CreateQuestionnaireResultInput,
+} from "@/types";
+import {
+  DatabaseAdapter,
+  RawUserRow,
+  RawAttemptRow,
+  RawQuestionRow,
+  RawQuestionnaireResultRow,
+} from "./types";
+import {
+  mapUserRow,
+  mapAttemptRow,
+  mapQuestionRow,
+  mapQuestionnaireResultRow,
+  resolveUserPermissions,
+  hashPassword,
+} from "./utils";
+import { ALL_MODULE_PERMISSION_FIELDS } from "../constants";
+import { DEFAULT_SEED_USERS } from "./seed";
+
+export class PostgresAdapter implements DatabaseAdapter {
+  readonly dialect = "postgres" as const;
+  private pool: Pool;
+  private initPromise: Promise<void> | null = null;
+
+  constructor(
+    connectionString: string,
+    ssl?: boolean | { rejectUnauthorized?: boolean },
+  ) {
+    const config: PoolConfig = {
+      connectionString,
+      max: 10,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 5000,
+    };
+
+    if (ssl) {
+      config.ssl = ssl;
+    }
+
+    this.pool = new Pool(config);
+
+    // Error handling on idle client
+    this.pool.on("error", (err) => {
+      console.error("Unexpected error on idle PostgreSQL client:", err);
+    });
+  }
+
+  public async init(): Promise<void> {
+    if (!this.initPromise) {
+      this.initPromise = this.initSchema();
+    }
+    return this.initPromise;
+  }
+
+  private async initSchema(): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS users (
+          id SERIAL PRIMARY KEY,
+          email VARCHAR(255) UNIQUE NOT NULL,
+          password VARCHAR(255) NOT NULL DEFAULT 'password123',
+          role VARCHAR(50) NOT NULL DEFAULT 'crew',
+          last_login TIMESTAMP WITH TIME ZONE DEFAULT NULL,
+          status BOOLEAN NOT NULL DEFAULT TRUE,
+          name VARCHAR(255) DEFAULT NULL,
+          division VARCHAR(255) DEFAULT NULL,
+          designation VARCHAR(255) DEFAULT NULL,
+          interior_module_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+          cab_familiarization_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+          exterior_module_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+          exterior_top_view_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+          exterior_right_view_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+          exterior_front_view_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+          exterior_under_frame_view_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+          starting_procedure_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+          starting_procedure_mode_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+          node_information_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+          node_animation_mode_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+          machine_room_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+          machine_room_1_allowed BOOLEAN NOT NULL DEFAULT TRUE,
+          machine_room_2_allowed BOOLEAN NOT NULL DEFAULT TRUE
+        );
+
+        CREATE TABLE IF NOT EXISTS attempts (
+          id SERIAL PRIMARY KEY,
+          attempt_number INTEGER DEFAULT 1,
+          user_id INTEGER NOT NULL,
+          module_id INTEGER NOT NULL,
+          started_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+          ended_at TIMESTAMP WITH TIME ZONE,
+          result VARCHAR(50) DEFAULT 'Yet To Attempt',
+          steps JSONB DEFAULT '[]'::jsonb,
+          attempt_status VARCHAR(50) DEFAULT 'Completed'
+        );
+
+        CREATE TABLE IF NOT EXISTS password_reset_otps (
+          id SERIAL PRIMARY KEY,
+          email VARCHAR(255) NOT NULL,
+          otp VARCHAR(50),
+          otp_hash VARCHAR(255) NOT NULL DEFAULT '',
+          attempts INTEGER NOT NULL DEFAULT 0,
+          max_attempts INTEGER NOT NULL DEFAULT 5,
+          expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+          used BOOLEAN NOT NULL DEFAULT FALSE,
+          reset_token_hash VARCHAR(255),
+          reset_token_expires_at TIMESTAMP WITH TIME ZONE,
+          reset_token_used BOOLEAN NOT NULL DEFAULT FALSE,
+          created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS questions (
+          id SERIAL PRIMARY KEY,
+          question_text TEXT NOT NULL,
+          option_a TEXT NOT NULL,
+          option_b TEXT NOT NULL,
+          option_c TEXT NOT NULL,
+          option_d TEXT NOT NULL,
+          correct_option VARCHAR(10) NOT NULL,
+          module_id INTEGER DEFAULT NULL,
+          is_active BOOLEAN NOT NULL DEFAULT TRUE,
+          created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS questionnaire_results (
+          id SERIAL PRIMARY KEY,
+          user_id INTEGER NOT NULL,
+          module_id INTEGER DEFAULT NULL,
+          correct_answers INTEGER NOT NULL,
+          total_questions INTEGER NOT NULL,
+          score_percentage DOUBLE PRECISION NOT NULL,
+          answers JSONB DEFAULT '[]'::jsonb,
+          submitted_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+        );
+
+        -- Ensure password_reset_otps has all security columns
+        ALTER TABLE password_reset_otps ADD COLUMN IF NOT EXISTS otp_hash VARCHAR(255) NOT NULL DEFAULT '';
+        ALTER TABLE password_reset_otps ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE password_reset_otps ADD COLUMN IF NOT EXISTS max_attempts INTEGER NOT NULL DEFAULT 5;
+        ALTER TABLE password_reset_otps ADD COLUMN IF NOT EXISTS reset_token_hash VARCHAR(255);
+        ALTER TABLE password_reset_otps ADD COLUMN IF NOT EXISTS reset_token_expires_at TIMESTAMP WITH TIME ZONE;
+        ALTER TABLE password_reset_otps ADD COLUMN IF NOT EXISTS reset_token_used BOOLEAN NOT NULL DEFAULT FALSE;
+
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS name VARCHAR(255) DEFAULT NULL;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS division VARCHAR(255) DEFAULT NULL;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS designation VARCHAR(255) DEFAULT NULL;
+
+        -- Ensure all module and submodule columns exist on legacy tables
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS interior_module_allowed BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS cab_familiarization_allowed BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS exterior_module_allowed BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS exterior_top_view_allowed BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS exterior_right_view_allowed BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS exterior_front_view_allowed BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS exterior_under_frame_view_allowed BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS starting_procedure_allowed BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS starting_procedure_mode_allowed BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS node_information_allowed BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS node_animation_mode_allowed BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS machine_room_allowed BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS machine_room_1_allowed BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS machine_room_2_allowed BOOLEAN NOT NULL DEFAULT TRUE;
+      `);
+
+      // Check if users table is empty and seed if needed
+      const countRes = await client.query(
+        "SELECT COUNT(*) as count FROM users",
+      );
+      const count = parseInt(countRes.rows[0]?.count || "0", 10);
+      if (count === 0) {
+        await this.seedInitialData(client);
+      }
+    } finally {
+      client.release();
+    }
+  }
+
+  private async seedInitialData(client: any): Promise<void> {
+    const permColsSql = ALL_MODULE_PERMISSION_FIELDS.join(", ");
+    const permPlaceholders = ALL_MODULE_PERMISSION_FIELDS.map(
+      (_, idx) => `$${idx + 9}`,
+    ).join(", ");
+
+    for (const u of DEFAULT_SEED_USERS) {
+      const perms = resolveUserPermissions(u, true);
+      const permValues = ALL_MODULE_PERMISSION_FIELDS.map((f) =>
+        Boolean(perms[f]),
+      );
+      await client.query(
+        `
+        INSERT INTO users (
+          email, role, status, last_login, password, name, division, designation,
+          ${permColsSql}
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, ${permPlaceholders})
+        ON CONFLICT (email) DO NOTHING
+        `,
+        [
+          u.email,
+          u.role,
+          u.status !== false,
+          u.last_login ? new Date(u.last_login) : null,
+          u.password,
+          (u as any).name || null,
+          (u as any).division || null,
+          (u as any).designation || null,
+          ...permValues,
+        ],
+      );
+    }
+  }
+
+  // --- Users CRUD ---
+
+  public async getAllUsers(): Promise<User[]> {
+    await this.init();
+    const res = await this.pool.query("SELECT * FROM users ORDER BY id ASC");
+    return res.rows.map((row: RawUserRow) => mapUserRow(row));
+  }
+
+  public async getUserById(id: number): Promise<User | null> {
+    await this.init();
+    const res = await this.pool.query("SELECT * FROM users WHERE id = $1", [
+      id,
+    ]);
+    if (res.rows.length === 0) return null;
+    return mapUserRow(res.rows[0] as RawUserRow);
+  }
+
+  public async getUserByEmail(email: string): Promise<User | null> {
+    await this.init();
+    const res = await this.pool.query(
+      "SELECT * FROM users WHERE LOWER(email) = LOWER($1)",
+      [email.trim()],
+    );
+    if (res.rows.length === 0) return null;
+    return mapUserRow(res.rows[0] as RawUserRow);
+  }
+
+  public async createUser(
+    userData: Omit<User, "id" | "last_login">,
+  ): Promise<User> {
+    await this.init();
+    const rawPwd = userData.password || "password123";
+    const passwordToSave = rawPwd.startsWith("$2b$")
+      ? rawPwd
+      : hashPassword(rawPwd);
+
+    const perms = resolveUserPermissions(userData, true);
+    const permColsSql = ALL_MODULE_PERMISSION_FIELDS.join(", ");
+    const permPlaceholders = ALL_MODULE_PERMISSION_FIELDS.map(
+      (_, idx) => `$${idx + 9}`,
+    ).join(", ");
+    const permValues = ALL_MODULE_PERMISSION_FIELDS.map((f) =>
+      Boolean(perms[f]),
+    );
+
+    const lastLoginToSave = (userData as any).last_login
+      ? new Date((userData as any).last_login)
+      : null;
+
+    const res = await this.pool.query(
+      `
+      INSERT INTO users (
+        email, role, status, last_login, password, name, division, designation,
+        ${permColsSql}
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, ${permPlaceholders})
+      RETURNING *
+      `,
+      [
+        userData.email.trim(),
+        userData.role === "admin" ? "admin" : "crew",
+        userData.status !== false,
+        lastLoginToSave,
+        passwordToSave,
+        userData.name || null,
+        userData.division || null,
+        userData.designation || null,
+        ...permValues,
+      ],
+    );
+
+    return mapUserRow(res.rows[0] as RawUserRow);
+  }
+
+  public async updateUser(
+    id: number,
+    updates: Partial<User>,
+  ): Promise<User | null> {
+    await this.init();
+    const current = await this.getUserById(id);
+    if (!current) return null;
+
+    const merged = { ...current, ...updates };
+
+    let passwordToSave = current.password || hashPassword("password123");
+    if (updates.password && updates.password.trim()) {
+      passwordToSave = updates.password.startsWith("$2b$")
+        ? updates.password
+        : hashPassword(updates.password);
+    }
+
+    const perms = resolveUserPermissions(merged, true);
+    const permSetSql = ALL_MODULE_PERMISSION_FIELDS.map(
+      (c, idx) => `${c} = $${idx + 9}`,
+    ).join(",\n        ");
+    const permValues = ALL_MODULE_PERMISSION_FIELDS.map((f) =>
+      Boolean(perms[f]),
+    );
+    const idParamIndex = ALL_MODULE_PERMISSION_FIELDS.length + 9;
+
+    const lastLoginToSave =
+      updates.last_login !== undefined
+        ? updates.last_login
+          ? new Date(updates.last_login)
+          : null
+        : current.last_login
+          ? new Date(current.last_login)
+          : null;
+
+    const res = await this.pool.query(
+      `
+      UPDATE users SET
+        email = $1,
+        role = $2,
+        status = $3,
+        last_login = $4,
+        password = $5,
+        name = $6,
+        division = $7,
+        designation = $8,
+        ${permSetSql}
+      WHERE id = $${idParamIndex}
+      RETURNING *
+      `,
+      [
+        merged.email.trim(),
+        merged.role === "admin" ? "admin" : "crew",
+        Boolean(merged.status),
+        lastLoginToSave,
+        passwordToSave,
+        merged.name || null,
+        merged.division || null,
+        merged.designation || null,
+        ...permValues,
+        id,
+      ],
+    );
+
+    if (res.rows.length === 0) return null;
+    return mapUserRow(res.rows[0] as RawUserRow);
+  }
+
+  public async deleteUser(id: number): Promise<boolean> {
+    await this.init();
+    const res = await this.pool.query("DELETE FROM users WHERE id = $1", [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  // --- Attempts CRUD ---
+
+  public async getAllAttempts(): Promise<Attempt[]> {
+    await this.init();
+    const res = await this.pool.query(`
+      SELECT 
+        a.*,
+        u.email as user_email,
+        u.name as user_name,
+        u.division as user_division,
+        u.designation as user_designation
+      FROM attempts a
+      LEFT JOIN users u ON a.user_id = u.id
+      ORDER BY a.id DESC
+    `);
+    return res.rows.map((row: RawAttemptRow) => mapAttemptRow(row));
+  }
+
+  public async getAttemptById(id: number): Promise<Attempt | null> {
+    await this.init();
+    const res = await this.pool.query(
+      `
+      SELECT 
+        a.*,
+        u.email as user_email,
+        u.name as user_name,
+        u.division as user_division,
+        u.designation as user_designation
+      FROM attempts a
+      LEFT JOIN users u ON a.user_id = u.id
+      WHERE a.id = $1
+      `,
+      [id],
+    );
+    if (res.rows.length === 0) return null;
+    return mapAttemptRow(res.rows[0] as RawAttemptRow);
+  }
+
+  public async getLatestRunningAttempt(
+    userId: number,
+    moduleId?: number,
+  ): Promise<Attempt | null> {
+    await this.init();
+    let query = `
+      SELECT 
+        a.*,
+        u.email as user_email,
+        u.name as user_name,
+        u.division as user_division,
+        u.designation as user_designation
+      FROM attempts a
+      LEFT JOIN users u ON a.user_id = u.id
+      WHERE a.user_id = $1
+        AND (
+          LOWER(COALESCE(a.attempt_status, '')) IN ('running', 'attempting', 'in_progress', 'in progress')
+          OR (a.ended_at IS NULL AND LOWER(COALESCE(a.result, '')) IN ('yet to attempt', 'in progress', 'in_progress'))
+        )
+    `;
+    const params: any[] = [userId];
+
+    if (moduleId !== undefined && moduleId !== null && !isNaN(Number(moduleId))) {
+      query += ` AND a.module_id = $2`;
+      params.push(Number(moduleId));
+    }
+
+    query += ` ORDER BY a.id DESC LIMIT 1`;
+
+    let res = await this.pool.query(query, params);
+
+    // Fallback without module_id filter if not found
+    if (res.rows.length === 0 && moduleId !== undefined && moduleId !== null) {
+      const fallbackQuery = `
+        SELECT 
+          a.*,
+          u.email as user_email,
+          u.name as user_name,
+          u.division as user_division,
+          u.designation as user_designation
+        FROM attempts a
+        LEFT JOIN users u ON a.user_id = u.id
+        WHERE a.user_id = $1
+          AND (
+            LOWER(COALESCE(a.attempt_status, '')) IN ('running', 'attempting', 'in_progress', 'in progress')
+            OR (a.ended_at IS NULL AND LOWER(COALESCE(a.result, '')) IN ('yet to attempt', 'in progress', 'in_progress'))
+          )
+        ORDER BY a.id DESC LIMIT 1
+      `;
+      res = await this.pool.query(fallbackQuery, [userId]);
+    }
+
+    if (res.rows.length === 0) return null;
+    return mapAttemptRow(res.rows[0] as RawAttemptRow);
+  }
+
+  public async createAttempt(
+    attemptData: Omit<Attempt, "id">,
+  ): Promise<Attempt> {
+    await this.init();
+
+    const rawStatus = (attemptData.attempt_status || "").trim().toLowerCase();
+    const isRunning =
+      rawStatus === "running" ||
+      rawStatus === "attempting" ||
+      rawStatus === "in_progress" ||
+      rawStatus === "in progress";
+
+    const finalStatus = isRunning
+      ? "Running"
+      : attemptData.attempt_status || "Ended";
+
+    const finalResult =
+      attemptData.assessment_result ||
+      attemptData.result ||
+      (isRunning
+        ? "IN PROGRESS"
+        : typeof attemptData.score === "number" && attemptData.score >= 60
+          ? "PASS"
+          : (typeof attemptData.score === "number" ? "FAIL" : "PASS"));
+
+    const finalEndedAt = isRunning
+      ? (attemptData.completed_at || (attemptData as any).ended_at ? new Date(attemptData.completed_at || (attemptData as any).ended_at) : null)
+      : (attemptData.completed_at || (attemptData as any).ended_at ? new Date(attemptData.completed_at || (attemptData as any).ended_at) : new Date());
+
+    let stepsJson = "";
+    if (
+      attemptData.performance ||
+      attemptData.telemetry ||
+      attemptData.scores_breakdown ||
+      attemptData.marksBreakdown ||
+      attemptData.performances ||
+      attemptData.summary ||
+      attemptData.mistakes ||
+      (attemptData as any).raw_data
+    ) {
+      stepsJson = JSON.stringify({
+        ...attemptData,
+        attempt_status: finalStatus,
+        result: finalResult,
+        steps: Array.isArray((attemptData as any).steps)
+          ? (attemptData as any).steps
+          : undefined,
+      });
+    } else if (Array.isArray((attemptData as any).steps)) {
+      stepsJson = JSON.stringify((attemptData as any).steps);
+    } else if (typeof attemptData.score === "number") {
+      const score = Math.max(0, Math.min(100, Math.round(attemptData.score)));
+      const totalSteps = 20;
+      const passCount = Math.round((score / 100) * totalSteps);
+      const stepArray: boolean[] = [];
+      for (let i = 0; i < totalSteps; i++) {
+        stepArray.push(i < passCount);
+      }
+      stepsJson = JSON.stringify([stepArray]);
+    } else {
+      stepsJson = JSON.stringify({
+        attempt_status: finalStatus,
+        result: finalResult,
+      });
+    }
+
+    const res = await this.pool.query(
+      `
+      INSERT INTO attempts (
+        attempt_number, user_id, module_id, started_at, ended_at, result, steps, attempt_status
+      ) VALUES (
+        1, $1, $2, $3, $4, $5, $6, $7
+      )
+      RETURNING *
+      `,
+      [
+        attemptData.user_id,
+        attemptData.module_id,
+        attemptData.started_at ? new Date(attemptData.started_at) : new Date(),
+        finalEndedAt,
+        finalResult,
+        stepsJson,
+        finalStatus,
+      ],
+    );
+
+    const created = await this.getAttemptById(res.rows[0].id);
+    if (!created) {
+      throw new Error(
+        "Failed to retrieve created attempt from PostgreSQL database",
+      );
+    }
+    return created;
+  }
+
+  public async updateAttempt(
+    id: number,
+    updates: Partial<Attempt>,
+  ): Promise<Attempt | null> {
+    await this.init();
+    const current = await this.getAttemptById(id);
+    if (!current) return null;
+
+    const rawStatus = (updates.attempt_status || "").trim().toLowerCase();
+    const isRunning =
+      rawStatus === "running" ||
+      rawStatus === "attempting" ||
+      rawStatus === "in_progress" ||
+      rawStatus === "in progress";
+
+    const finalStatus = updates.attempt_status
+      ? (isRunning ? "Running" : (rawStatus === "ended" ? "Ended" : updates.attempt_status))
+      : "Ended";
+
+    const finalResult =
+      updates.assessment_result ||
+      updates.result ||
+      (isRunning
+        ? "IN PROGRESS"
+        : typeof updates.score === "number" && updates.score >= 60
+          ? "PASS"
+          : (typeof updates.score === "number" ? "FAIL" : current.result));
+
+    const finalEndedAt = isRunning
+      ? (updates.completed_at || (updates as any).ended_at ? new Date((updates.completed_at || (updates as any).ended_at)!) : null)
+      : (updates.completed_at || updates.completedAt || (updates as any).ended_at
+          ? new Date((updates.completed_at || updates.completedAt || (updates as any).ended_at)!)
+          : new Date());
+
+    const mergedPayload: any = {
+      ...(current.raw_data || {}),
+      ...updates,
+      attempt_status: finalStatus,
+      result: finalResult,
+      completed_at: finalEndedAt ? finalEndedAt.toISOString() : null,
+    };
+
+    if (updates.summary) {
+      mergedPayload.summary = updates.summary;
+    }
+    if (updates.performance) {
+      mergedPayload.performance = updates.performance;
+    }
+    if (updates.telemetry) {
+      mergedPayload.telemetry = updates.telemetry;
+    }
+
+    const stepsJson = JSON.stringify(mergedPayload);
+
+    const startedAt = updates.started_at
+      ? new Date(updates.started_at)
+      : (current.started_at ? new Date(current.started_at) : new Date());
+
+    await this.pool.query(
+      `
+      UPDATE attempts SET
+        module_id = $1,
+        started_at = $2,
+        ended_at = $3,
+        result = $4,
+        steps = $5,
+        attempt_status = $6
+      WHERE id = $7
+      `,
+      [
+        updates.module_id ?? current.module_id,
+        startedAt,
+        finalEndedAt,
+        finalResult,
+        stepsJson,
+        finalStatus,
+        id,
+      ],
+    );
+
+    return this.getAttemptById(id);
+  }
+
+  public async deleteAttempt(id: number): Promise<boolean> {
+    await this.init();
+    const res = await this.pool.query("DELETE FROM attempts WHERE id = $1", [
+      id,
+    ]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  public async dropAllAttempts(): Promise<boolean> {
+    await this.init();
+    await this.pool.query("DELETE FROM attempts");
+    return true;
+  }
+
+  public async checkPasswordResetRateLimit(
+    email: string,
+  ): Promise<{ allowed: boolean; retryAfterSeconds?: number; reason?: string }> {
+    await this.init();
+    const cleanEmail = email.toLowerCase().trim();
+
+    // 1. Check 60-second cooldown
+    const recent = await this.pool.query(
+      "SELECT created_at FROM password_reset_otps WHERE LOWER(email) = LOWER($1) ORDER BY id DESC LIMIT 1",
+      [cleanEmail],
+    );
+
+    if (recent.rows[0]?.created_at) {
+      const lastTime = new Date(recent.rows[0].created_at).getTime();
+      const elapsedSec = (Date.now() - lastTime) / 1000;
+      if (elapsedSec < 60) {
+        const retryAfter = Math.max(1, Math.ceil(60 - elapsedSec));
+        return {
+          allowed: false,
+          retryAfterSeconds: retryAfter,
+          reason: `Please wait ${retryAfter} seconds before requesting a new verification code.`,
+        };
+      }
+    }
+
+    // 2. Check max 3 requests in the last 15 minutes
+    const countRes = await this.pool.query(
+      "SELECT COUNT(*) as count FROM password_reset_otps WHERE LOWER(email) = LOWER($1) AND created_at > (NOW() - INTERVAL '15 minutes')",
+      [cleanEmail],
+    );
+
+    const count = parseInt(countRes.rows[0]?.count || "0", 10);
+    if (count >= 3) {
+      return {
+        allowed: false,
+        retryAfterSeconds: 900,
+        reason:
+          "Too many password reset requests. For security, please wait 15 minutes before requesting again.",
+      };
+    }
+
+    return { allowed: true };
+  }
+
+  public async createPasswordResetOtp(
+    email: string,
+    otpHash: string,
+    expiresAt: Date,
+  ): Promise<void> {
+    await this.init();
+    const cleanEmail = email.toLowerCase().trim();
+
+    await this.pool.query(
+      "UPDATE password_reset_otps SET used = TRUE WHERE LOWER(email) = LOWER($1) AND used = FALSE",
+      [cleanEmail],
+    );
+
+    await this.pool.query(
+      "INSERT INTO password_reset_otps (email, otp, otp_hash, attempts, max_attempts, expires_at, used, reset_token_used) VALUES ($1, '', $2, 0, 5, $3, FALSE, FALSE)",
+      [cleanEmail, otpHash, expiresAt],
+    );
+  }
+
+  public async verifyOtpAndGenerateResetToken(
+    email: string,
+    otpHash: string,
+    resetTokenHash: string,
+    resetTokenExpiresAt: Date,
+  ): Promise<{ success: boolean; error?: string; remainingAttempts?: number }> {
+    await this.init();
+    const cleanEmail = email.toLowerCase().trim();
+
+    const res = await this.pool.query(
+      "SELECT id, otp_hash, attempts, max_attempts, expires_at, used FROM password_reset_otps WHERE LOWER(email) = LOWER($1) AND used = FALSE ORDER BY id DESC LIMIT 1",
+      [cleanEmail],
+    );
+
+    const row = res.rows[0];
+    if (!row) {
+      return {
+        success: false,
+        error: "No active verification code found. Please request a new code.",
+      };
+    }
+
+    // Check expiration
+    if (new Date(row.expires_at).getTime() < Date.now()) {
+      await this.pool.query(
+        "UPDATE password_reset_otps SET used = TRUE WHERE id = $1",
+        [row.id],
+      );
+      return {
+        success: false,
+        error: "This verification code has expired. Please request a new one.",
+      };
+    }
+
+    // Check max attempts
+    const attempts = row.attempts || 0;
+    const maxAttempts = row.max_attempts || 5;
+
+    if (attempts >= maxAttempts) {
+      await this.pool.query(
+        "UPDATE password_reset_otps SET used = TRUE WHERE id = $1",
+        [row.id],
+      );
+      return {
+        success: false,
+        error:
+          "Maximum verification attempts exceeded. This code has been invalidated for security. Please request a new code.",
+        remainingAttempts: 0,
+      };
+    }
+
+    // Check hash match
+    if (row.otp_hash !== otpHash) {
+      const newAttempts = attempts + 1;
+      const remaining = Math.max(0, maxAttempts - newAttempts);
+
+      if (newAttempts >= maxAttempts) {
+        await this.pool.query(
+          "UPDATE password_reset_otps SET attempts = $1, used = TRUE WHERE id = $2",
+          [newAttempts, row.id],
+        );
+        return {
+          success: false,
+          error:
+            "Maximum verification attempts exceeded. For your security, this verification code has been permanently invalidated. Please request a new code.",
+          remainingAttempts: 0,
+        };
+      }
+
+      await this.pool.query(
+        "UPDATE password_reset_otps SET attempts = $1 WHERE id = $2",
+        [newAttempts, row.id],
+      );
+
+      return {
+        success: false,
+        error: `Incorrect verification code. ${remaining} attempt${remaining === 1 ? "" : "s"} remaining before the code is burned.`,
+        remainingAttempts: remaining,
+      };
+    }
+
+    // SUCCESS: Burn OTP and generate reset token
+    await this.pool.query(
+      "UPDATE password_reset_otps SET used = TRUE, reset_token_hash = $1, reset_token_expires_at = $2, reset_token_used = FALSE WHERE id = $3",
+      [resetTokenHash, resetTokenExpiresAt, row.id],
+    );
+
+    return { success: true };
+  }
+
+  public async verifyAndConsumeResetToken(
+    email: string,
+    resetTokenHash: string,
+  ): Promise<boolean> {
+    await this.init();
+    const cleanEmail = email.toLowerCase().trim();
+
+    const res = await this.pool.query(
+      "SELECT id FROM password_reset_otps WHERE LOWER(email) = LOWER($1) AND reset_token_hash = $2 AND reset_token_used = FALSE AND reset_token_expires_at > NOW() ORDER BY id DESC LIMIT 1",
+      [cleanEmail, resetTokenHash],
+    );
+
+    if (!res.rows[0]) return false;
+
+    await this.pool.query(
+      "UPDATE password_reset_otps SET reset_token_used = TRUE WHERE id = $1",
+      [res.rows[0].id],
+    );
+    return true;
+  }
+
+  // ----------------- QUESTIONNAIRE CRUD -----------------
+
+  public async getAllQuestions(options?: {
+    activeOnly?: boolean;
+    moduleId?: number | null;
+  }): Promise<Question[]> {
+    await this.init();
+    const conditions: string[] = [];
+    const params: any[] = [];
+
+    if (options?.activeOnly) {
+      conditions.push("is_active = TRUE");
+    }
+    if (options?.moduleId !== undefined && options?.moduleId !== null) {
+      params.push(options.moduleId);
+      conditions.push(`(module_id = $${params.length} OR module_id IS NULL)`);
+    }
+
+    const whereClause =
+      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const res = await this.pool.query(
+      `SELECT * FROM questions ${whereClause} ORDER BY id ASC`,
+      params,
+    );
+    return res.rows.map((r) => mapQuestionRow(r as RawQuestionRow));
+  }
+
+  public async getQuestionById(id: number): Promise<Question | null> {
+    await this.init();
+    const res = await this.pool.query("SELECT * FROM questions WHERE id = $1", [
+      id,
+    ]);
+    return res.rows[0]
+      ? mapQuestionRow(res.rows[0] as RawQuestionRow)
+      : null;
+  }
+
+  public async createQuestion(data: CreateQuestionInput): Promise<Question> {
+    await this.init();
+    const res = await this.pool.query(
+      `
+      INSERT INTO questions (
+        question_text, option_a, option_b, option_c, option_d,
+        correct_option, module_id, is_active, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
+      RETURNING *
+      `,
+      [
+        data.question_text.trim(),
+        data.option_a.trim(),
+        data.option_b.trim(),
+        data.option_c.trim(),
+        data.option_d.trim(),
+        data.correct_option,
+        data.module_id ?? null,
+        data.is_active !== false,
+      ],
+    );
+    return mapQuestionRow(res.rows[0] as RawQuestionRow);
+  }
+
+  public async updateQuestion(
+    id: number,
+    updates: Partial<CreateQuestionInput>,
+  ): Promise<Question | null> {
+    await this.init();
+    const current = await this.getQuestionById(id);
+    if (!current) return null;
+
+    const res = await this.pool.query(
+      `
+      UPDATE questions SET
+        question_text = $1,
+        option_a = $2,
+        option_b = $3,
+        option_c = $4,
+        option_d = $5,
+        correct_option = $6,
+        module_id = $7,
+        is_active = $8,
+        updated_at = NOW()
+      WHERE id = $9
+      RETURNING *
+      `,
+      [
+        (updates.question_text ?? current.question_text).trim(),
+        (updates.option_a ?? current.option_a).trim(),
+        (updates.option_b ?? current.option_b).trim(),
+        (updates.option_c ?? current.option_c).trim(),
+        (updates.option_d ?? current.option_d).trim(),
+        updates.correct_option ?? current.correct_option,
+        updates.module_id !== undefined ? updates.module_id : current.module_id,
+        updates.is_active !== undefined ? updates.is_active : current.is_active,
+        id,
+      ],
+    );
+    return res.rows[0]
+      ? mapQuestionRow(res.rows[0] as RawQuestionRow)
+      : null;
+  }
+
+  public async deleteQuestion(id: number): Promise<boolean> {
+    await this.init();
+    const res = await this.pool.query("DELETE FROM questions WHERE id = $1", [
+      id,
+    ]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  public async getAllQuestionnaireResults(filters?: {
+    userId?: number;
+    moduleId?: number | null;
+  }): Promise<QuestionnaireResult[]> {
+    await this.init();
+    const conditions: string[] = [];
+    const params: any[] = [];
+
+    if (filters?.userId !== undefined) {
+      params.push(filters.userId);
+      conditions.push(`r.user_id = $${params.length}`);
+    }
+    if (filters?.moduleId !== undefined && filters?.moduleId !== null) {
+      params.push(filters.moduleId);
+      conditions.push(`r.module_id = $${params.length}`);
+    }
+
+    const whereClause =
+      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const res = await this.pool.query(
+      `
+      SELECT r.*, u.email as user_email, u.name as user_name
+      FROM questionnaire_results r
+      LEFT JOIN users u ON r.user_id = u.id
+      ${whereClause}
+      ORDER BY r.submitted_at DESC, r.id DESC
+      `,
+      params,
+    );
+    return res.rows.map((r) =>
+      mapQuestionnaireResultRow(r as RawQuestionnaireResultRow),
+    );
+  }
+
+  public async createQuestionnaireResult(
+    data: CreateQuestionnaireResultInput,
+  ): Promise<QuestionnaireResult> {
+    await this.init();
+    const submittedAt = data.submitted_at
+      ? new Date(data.submitted_at)
+      : new Date();
+    const percentage =
+      data.score_percentage ??
+      (data.total_questions > 0
+        ? Math.round((data.correct_answers / data.total_questions) * 1000) / 10
+        : 0);
+
+    const insertRes = await this.pool.query(
+      `
+      INSERT INTO questionnaire_results (
+        user_id, module_id, correct_answers, total_questions,
+        score_percentage, answers, submitted_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+      RETURNING id
+      `,
+      [
+        data.user_id,
+        data.module_id ?? null,
+        data.correct_answers,
+        data.total_questions,
+        percentage,
+        JSON.stringify(data.answers || []),
+        submittedAt,
+      ],
+    );
+
+    const newId = insertRes.rows[0].id;
+    const res = await this.pool.query(
+      `
+      SELECT r.*, u.email as user_email, u.name as user_name
+      FROM questionnaire_results r
+      LEFT JOIN users u ON r.user_id = u.id
+      WHERE r.id = $1
+      `,
+      [newId],
+    );
+    return mapQuestionnaireResultRow(
+      res.rows[0] as RawQuestionnaireResultRow,
+    );
+  }
+
+  public async deleteQuestionnaireResult(id: number): Promise<boolean> {
+    await this.init();
+    const res = await this.pool.query(
+      "DELETE FROM questionnaire_results WHERE id = $1",
+      [id],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  public async close(): Promise<void> {
+    await this.pool.end();
+  }
+}

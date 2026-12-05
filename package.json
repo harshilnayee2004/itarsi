@@ -1,0 +1,47 @@
+{
+  "name": "itarsi_vr",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --webpack",
+    "dev:webpack": "next dev --webpack",
+    "dev:turbo": "next dev --turbo",
+    "build": "next build --webpack",
+    "start": "next start",
+    "lint": "biome check",
+    "seed": "tsx scripts/seed.ts",
+    "seed:attempts": "tsx scripts/inject-attempts.ts",
+    "inject:attempts": "tsx scripts/inject-attempts.ts",
+    "clean:attempts": "tsx scripts/cleanup-attempts.ts",
+    "clean:attempt": "tsx scripts/cleanup-attempts.ts",
+    "cleanup:attempts": "tsx scripts/cleanup-attempts.ts"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "better-sqlite3": "^13.0.3",
+    "jspdf": "^4.2.1",
+    "jszip": "^3.10.2",
+    "lucide-react": "^1.31.0",
+    "next": "16.3.1",
+    "nodemailer": "^10.0.0",
+    "pg": "^8.23.0",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.4.2",
+    "@tailwindcss/postcss": "^4",
+    "@types/bcryptjs": "^2.4.6",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/next": "^8.0.7",
+    "@types/node": "^20",
+    "@types/nodemailer": "^8.0.1",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "babel-plugin-react-compiler": "1.0.0",
+    "tailwindcss": "^4",
+    "tsx": "^4.23.13",
+    "typescript": "^5"
+  }
+}

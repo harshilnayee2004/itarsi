@@ -1,0 +1,1400 @@
+{
+  "info": {
+    "_postman_id": "300a842c-aab2-4200-8684-09d033177dbe",
+    "name": "Firozpur Railway Sim - User & Crew APIs",
+    "description": "API Documentation and Collection for all User-side & Simulation Backend endpoints in the Firozpur Railway Simulator system. Includes Crew Authentication, Multi-Module Simulation Assessment Ingestion (Module 1: SPAD, Module 2: LC Gate, Module 3: Rear Collision, Module 4: Derailment, Module 5: Modified Semi-Auto Signal), Attempt History Querying, and User Profile/Permission Checks.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Authentication",
+      "description": "Endpoints for crew & trainee user authentication and session verification.",
+      "item": [
+        {
+          "name": "User Login (Authenticate Crew Member)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "description": "Content-Type header"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"user@gmail.com\",\n  \"password\": \"user\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Authenticates a crew user or trainee using email and password. Returns user details, role, account status, and module permission flags (e.g. SPAD assistance/animation permissions)."
+          },
+          "response": [
+            {
+              "name": "200 OK - Login Success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"user@gmail.com\",\n  \"password\": \"user\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/login"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"user\": {\n    \"id\": 2,\n    \"email\": \"user@gmail.com\",\n    \"role\": \"crew\",\n    \"status\": true,\n    \"last_login\": \"2026-09-03 15:30:00\",\n    \"spad_assistance_allowed\": true,\n    \"spad_animation_allowed\": true,\n    \"lc_gate_assistance_allowed\": true,\n    \"lc_gate_animation_allowed\": true,\n    \"rear_collision_assistance_allowed\": true,\n    \"rear_collision_animation_allowed\": true,\n    \"derailment_adjacent_line_assistance_allowed\": true,\n    \"derailment_adjacent_line_animation_allowed\": true,\n    \"wrong_procedure_semi_auto_assistance_allowed\": true,\n    \"wrong_procedure_semi_auto_animation_allowed\": true\n  }\n}"
+            },
+            {
+              "name": "400 Bad Request - Missing Credentials",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"password\": \"user\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/login"
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Email address is required\"\n}"
+            },
+            {
+              "name": "401 Unauthorized - Incorrect Password",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"user@gmail.com\",\n  \"password\": \"wrongpassword\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/login"
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Incorrect password. Please check your password and try again.\"\n}"
+            },
+            {
+              "name": "403 Forbidden - Account Deactivated",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"vikram.officer@gmail.com\",\n  \"password\": \"user\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/login"
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"This user account is deactivated. Please contact an administrator.\"\n}"
+            },
+            {
+              "name": "404 Not Found - User Not Found",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"unknown@example.com\",\n  \"password\": \"user\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/login"
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Email does not exist. Please check your email address.\"\n}"
+            }
+          ],
+          "id": "53815607-22eaa77a-bdce-441a-863c-e9e0fa3819c8"
+        },
+        {
+          "name": "User Logout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "description": "Content-Type header"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": 2,\n  \"email\": \"user@gmail.com\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Logs out the currently active crew or trainee session. Clears session state and returns a logout confirmation timestamp."
+          },
+          "response": [
+            {
+              "name": "200 OK - Logout Success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"user_id\": 2,\n  \"email\": \"user@gmail.com\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/logout"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Successfully logged out\",\n  \"logged_out_at\": \"2026-09-03T11:20:00.000Z\",\n  \"user\": {\n    \"id\": 2,\n    \"email\": \"user@gmail.com\"\n  }\n}"
+            }
+          ],
+          "id": "53815607-aed04cc7-dff6-45b4-9c74-fc6730d7e357"
+        }
+      ],
+      "id": "53815607-978e0cbf-1220-471b-8e77-ffce051f9615"
+    },
+    {
+      "name": "2. Simulation Telemetry & Attempts",
+      "description": "Endpoints for submitting simulation assessment results, telemetry logs, performance metrics, and querying attempt history.",
+      "item": [
+        {
+          "name": "Start Attempt (Create Running Session)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "description": "Content-Type header"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": 2,\n  \"module_id\": 1,\n  \"session_id\": \"SESS_SPAD_20260903_001\",\n  \"started_at\": \"2026-09-03T11:15:30.000Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts/start",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts",
+                "start"
+              ]
+            },
+            "description": "Initiates a new simulation attempt session for a candidate. Creates a database attempt record with attempt_status='Running', result='IN PROGRESS', score=0, and started_at timestamp, ready to receive live telemetry and final evaluation."
+          },
+          "response": [
+            {
+              "name": "201 Created - Attempt Started",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"user_id\": 2,\n  \"module_id\": 1,\n  \"session_id\": \"SESS_SPAD_20260903_001\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/attempts/start"
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"message\": \"Attempt started successfully\",\n  \"attempt_id\": 1,\n  \"id\": 1,\n  \"status\": \"Running\",\n  \"attempt\": {\n    \"id\": 1,\n    \"user_id\": 2,\n    \"user_email\": \"user@gmail.com\",\n    \"module_id\": 1,\n    \"module_name\": \"SPAD\",\n    \"attempt_status\": \"Running\",\n    \"assessment_result\": \"IN PROGRESS\",\n    \"result\": \"IN PROGRESS\",\n    \"score\": 0,\n    \"totalMarks\": 0,\n    \"maxMarks\": 100,\n    \"percentage\": 0,\n    \"passed\": false,\n    \"started_at\": \"2026-09-03T11:15:30.000Z\",\n    \"completed_at\": null\n  }\n}"
+            },
+            {
+              "name": "404 Not Found - Candidate Unknown",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"user_id\": 9999,\n  \"module_id\": 1\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/attempts/start"
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"User with ID 9999 not found in database\"\n}"
+            },
+            {
+              "name": "409 Conflict - Attempt Already Running",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"user_id\": 2,\n  \"module_id\": 1\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/attempts/start"
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"A simulation attempt is already in progress for this user. Please complete or submit the active attempt before starting a new one.\",\n  \"running\": true,\n  \"attempt_id\": 1,\n  \"attempt_status\": \"Running\",\n  \"module_id\": 1,\n  \"module_name\": \"SPAD\",\n  \"started_at\": \"2026-09-03T11:15:30.000Z\"\n}"
+            }
+          ],
+          "id": "53815607-5d4e35a9-8b38-4642-afce-41c2493b3d87"
+        },
+        {
+          "name": "Get Active Running Attempt",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts/start?user_id=2",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts",
+                "start"
+              ],
+              "query": [
+                {
+                  "key": "user_id",
+                  "value": "2",
+                  "description": "Numeric ID of candidate"
+                },
+                {
+                  "key": "module_id",
+                  "value": "1",
+                  "disabled": true,
+                  "description": "Optional module ID filter"
+                }
+              ]
+            },
+            "description": "Queries whether a user has an active attempt currently in 'Running' status. Returns the running attempt object if present."
+          },
+          "response": [
+            {
+              "name": "200 OK - Active Running Attempt Found",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/attempts/start?user_id=2"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"running\": true,\n  \"attempt\": {\n    \"id\": 1,\n    \"user_id\": 2,\n    \"user_email\": \"user@gmail.com\",\n    \"module_id\": 1,\n    \"module_name\": \"SPAD\",\n    \"attempt_status\": \"Running\",\n    \"assessment_result\": \"IN PROGRESS\",\n    \"result\": \"IN PROGRESS\",\n    \"score\": 0,\n    \"started_at\": \"2026-09-03T11:15:30.000Z\",\n    \"completed_at\": null\n  }\n}"
+            },
+            {
+              "name": "200 OK - No Active Running Attempt",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/attempts/start?user_id=2"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"running\": false,\n  \"message\": \"No running attempt found for user\",\n  \"attempt\": null\n}"
+            }
+          ],
+          "id": "53815607-c0cd0754-cab3-40dd-91c3-a251ef2dbfc6"
+        },
+        {
+          "name": "Submit Attempt (Auto-Ends Latest Running Attempt)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "description": "Content-Type header"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": 2,\n  \"module_id\": 1,\n  \"score\": 100,\n  \"assessment_result\": \"PASS\",\n  \"summary\": {\n    \"result\": \"PASS\",\n    \"score\": 100,\n    \"is_passed\": true,\n    \"critical_failure\": false,\n    \"critical_failure_reason\": \"\"\n  },\n  \"scores_breakdown\": {\n    \"yellow_recognition_score\": 15,\n    \"horn_usage_score\": 10,\n    \"reaction_time_score\": 15,\n    \"max_speed_limit_score\": 10,\n    \"yellow_speed_control_score\": 10,\n    \"braking_control_score\": 15,\n    \"red_signal_stop_score\": 25\n  },\n  \"performance\": {\n    \"yellow_recognition\": true,\n    \"reaction_time_seconds\": 2.1,\n    \"reaction_time_benchmark\": \"<= 3.0s\",\n    \"reaction_time\": \"PASS\",\n    \"horn\": true,\n    \"speed_control\": true,\n    \"braking_control\": true,\n    \"station_stop\": true,\n    \"twb_home_signal_stop\": true,\n    \"ldh_home_stop\": true,\n    \"train_control\": \"PASS\"\n  },\n  \"telemetry\": {\n    \"max_speed_kph\": 74.2,\n    \"speed_limit_kph\": 75.0,\n    \"avg_speed_kph\": 38.5,\n    \"brake_applications_count\": 3,\n    \"emergency_brake_count\": 0,\n    \"service_brake_used\": true,\n    \"emergency_brake_used\": false,\n    \"horn_used\": true,\n    \"harsh_braking_events\": 0\n  },\n  \"signal_records\": [\n    {\n      \"signal_name\": \"TWB_ADVANCED_STARTER\",\n      \"aspect\": \"Green\",\n      \"entry_speed_kph\": 0.0,\n      \"exit_speed_kph\": 35.0,\n      \"speed_reduction_kph\": 0.0,\n      \"reaction_time_seconds\": 0.0,\n      \"brake_used\": false,\n      \"regen_used\": false,\n      \"speed_compliant\": true\n    },\n    {\n      \"signal_name\": \"TWB_HOME_SIGNAL\",\n      \"aspect\": \"Red\",\n      \"entry_speed_kph\": 28.5,\n      \"exit_speed_kph\": 0.0,\n      \"speed_reduction_kph\": 28.5,\n      \"reaction_time_seconds\": 2.1,\n      \"brake_used\": true,\n      \"regen_used\": false,\n      \"speed_compliant\": true\n    }\n  ],\n  \"mistakes\": [],\n  \"completed_at\": \"2026-09-03T11:25:00.000Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts/submit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts",
+                "submit"
+              ]
+            },
+            "description": "Submits assessment evaluation and telemetry data. Automatically identifies and catches the user's latest 'Running' attempt, marks its status as 'Ended', and updates scores, breakdown marks, and completion timestamp. If no running attempt exists, it creates a new completed attempt record."
+          },
+          "response": [
+            {
+              "name": "200 OK - Running Attempt Updated to Ended",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"user_id\": 2,\n  \"module_id\": 1,\n  \"score\": 100,\n  \"assessment_result\": \"PASS\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/attempts/submit"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"message\": \"Attempt #1 successfully ended and submitted\",\n  \"id\": 1,\n  \"user_id\": 2,\n  \"user_email\": \"user@gmail.com\",\n  \"module_id\": 1,\n  \"module_name\": \"SPAD\",\n  \"attempt_status\": \"Ended\",\n  \"assessment_result\": \"PASS\",\n  \"result\": \"PASS\",\n  \"score\": 100,\n  \"totalMarks\": 100,\n  \"maxMarks\": 100,\n  \"percentage\": 100,\n  \"passed\": true,\n  \"summary\": {\n    \"result\": \"PASS\",\n    \"score\": 100,\n    \"is_passed\": true,\n    \"critical_failure\": false\n  },\n  \"started_at\": \"2026-09-03T11:15:30.000Z\",\n  \"completed_at\": \"2026-09-03T11:25:00.000Z\"\n}"
+            }
+          ],
+          "id": "53815607-1ac6f363-66ac-42eb-a598-dcb77e2ec227"
+        },
+        {
+          "name": "Submit Attempt - Module 1 (SPAD)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"USER_12345\",\n  \"session_id\": \"SESS_987654321\",\n  \"module_id\": 1,\n  \"module_name\": \"SPAD\",\n  \"timestamp\": \"2026-08-31T14:30:00Z\",\n  \"summary\": {\n    \"result\": \"PASS\",\n    \"score\": 100,\n    \"is_passed\": true\n  },\n  \"scores_breakdown\": {\n    \"yellow_recognition_score\": 15,\n    \"horn_usage_score\": 10,\n    \"reaction_time_score\": 15,\n    \"max_speed_limit_score\": 10,\n    \"yellow_speed_control_score\": 10,\n    \"braking_control_score\": 15,\n    \"red_signal_stop_score\": 25\n  },\n  \"performance\": {\n    \"yellow_recognition\": true,\n    \"reaction_time_sec\": 2.1,\n    \"reaction_time_benchmark\": \"<= 3.0s\",\n    \"speed_control\": true,\n    \"braking_control\": true,\n    \"horn\": true,\n    \"twb_home_signal_stop\": true,\n    \"ldh_home_stop\": true,\n    \"station_stop\": true\n  },\n  \"telemetry\": {\n    \"max_speed_kph\": 74.2,\n    \"speed_limit_kph\": 75.0,\n    \"avg_speed_kph\": 38.5,\n    \"service_brake_used\": true,\n    \"emergency_brake_used\": false,\n    \"horn_used\": true,\n    \"brake_applications_count\": 3,\n    \"harsh_braking_events\": 0\n  },\n  \"signal_records\": [\n    {\n      \"signal_name\": \"TWB_ADVANCED_STARTER\",\n      \"aspect\": \"Green\",\n      \"entry_speed_kph\": 0.0,\n      \"exit_speed_kph\": 35.0,\n      \"speed_reduction_kph\": 0.0,\n      \"reaction_time_seconds\": 0.0,\n      \"brake_used\": false,\n      \"regen_used\": false,\n      \"speed_compliant\": true\n    },\n    {\n      \"signal_name\": \"TWB_HOME_SIGNAL\",\n      \"aspect\": \"Red\",\n      \"entry_speed_kph\": 28.5,\n      \"exit_speed_kph\": 0.0,\n      \"speed_reduction_kph\": 28.5,\n      \"reaction_time_seconds\": 2.1,\n      \"brake_used\": true,\n      \"regen_used\": false,\n      \"speed_compliant\": true\n    }\n  ],\n  \"mistakes\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts"
+              ]
+            },
+            "description": "Submits assessment and telemetry data for Module 1: Signal Passed At Danger (SPAD). Evaluates yellow recognition (15 pts), whistle board horn compliance (10 pts), <= 12.0s reaction time benchmark (15 pts), section speed limit adherence (10 pts), yellow aspect speed control (10 pts), smooth brake application (15 pts), and complete stop before Red Home signals (25 pts)."
+          },
+          "response": [
+            {
+              "name": "201 Created - Attempt Ingested",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"user_id\": 2,\n  \"module_id\": 1,\n  \"score\": 100,\n  \"result\": \"PASS\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/attempts"
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": 1,\n  \"user_id\": 2,\n  \"user_email\": \"user@gmail.com\",\n  \"module_id\": 1,\n  \"module_name\": \"SPAD\",\n  \"session_id\": \"SESS_SPAD_20260903\",\n  \"attempt_status\": \"Completed\",\n  \"assessment_result\": \"PASS\",\n  \"result\": \"PASS\",\n  \"score\": 100,\n  \"totalMarks\": 100,\n  \"maxMarks\": 100,\n  \"percentage\": 100,\n  \"passed\": true,\n  \"summary\": {\n    \"result\": \"PASS\",\n    \"score\": 100,\n    \"is_passed\": true,\n    \"critical_failure\": false\n  },\n  \"scores_breakdown\": {\n    \"yellow_recognition_score\": 15,\n    \"horn_usage_score\": 10,\n    \"reaction_time_score\": 15,\n    \"max_speed_limit_score\": 10,\n    \"yellow_speed_control_score\": 10,\n    \"braking_control_score\": 15,\n    \"red_signal_stop_score\": 25\n  },\n  \"mistakes\": [],\n  \"started_at\": \"2026-09-03T10:00:00.000Z\",\n  \"completed_at\": \"2026-09-03T10:12:45.000Z\"\n}"
+            }
+          ],
+          "id": "53815607-269f6c33-41ba-4143-82d5-5dbcbb787530"
+        },
+        {
+          "name": "Submit Attempt - Module 2 (Accident at LC Gate)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": 101,\n  \"user_email\": \"driver@railways.gov.in\",\n  \"module_id\": 2,\n  \"module_name\": \"Accident at LC Gate\",\n  \"session_id\": \"SESS_MOD2_20260904_120000\",\n  \"attempt_status\": \"Completed\",\n  \"assessment_result\": \"PASS\",\n  \"score\": 100,\n  \"summary\": {\n    \"result\": \"PASS\",\n    \"score\": 100,\n    \"is_passed\": true,\n    \"critical_failure\": false,\n    \"critical_failure_reason\": \"\"\n  },\n  \"scores_breakdown\": {\n    \"horn_score\": 15,\n    \"signal_observation_score\": 15,\n    \"driver_reaction_score\": 25,\n    \"brake_application_score\": 20,\n    \"speed_control_score\": 25\n  },\n  \"performance\": {\n    \"horn_usage\": \"PASS\",\n    \"signal_observation\": \"PASS\",\n    \"driver_reaction\": \"PASS\",\n    \"brake_application\": \"PASS\",\n    \"speed_control\": \"PASS\",\n    \"train_control\": \"PASS\"\n  },\n  \"telemetry\": {\n    \"max_speed_kph\": 68.5,\n    \"speed_limit_kph\": 75.0,\n    \"avg_speed_kph\": 42.2,\n    \"service_brake_used\": true,\n    \"emergency_brake_used\": false,\n    \"horn_used\": true,\n    \"brake_applications_count\": 1,\n    \"harsh_braking_events\": 0\n  },\n  \"mistakes\": [],\n  \"started_at\": \"2026-09-04T10:00:00Z\",\n  \"completed_at\": \"2026-09-04T10:05:30Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts"
+              ]
+            },
+            "description": "Submits assessment data for Module 2: Accident at Level Crossing Gate (LC Gate). Evaluates warning horn whistle compliance at W/L board (15 pts), signal observation & caution aspect acknowledgment (15 pts), driver hazard reaction (25 pts), braking response before gate (20 pts), and approach speed control <= 75 km/h (25 pts)."
+          },
+          "response": [
+            {
+              "name": "201 Created - LC Gate Attempt Ingested",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"user_id\": 101,\n  \"module_id\": 2,\n  \"score\": 100\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/attempts"
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": 2,\n  \"user_id\": 101,\n  \"user_email\": \"driver@railways.gov.in\",\n  \"module_id\": 2,\n  \"module_name\": \"Accident at LC Gate\",\n  \"session_id\": \"SESS_MOD2_20260904_120000\",\n  \"attempt_status\": \"Completed\",\n  \"assessment_result\": \"PASS\",\n  \"result\": \"PASS\",\n  \"score\": 100,\n  \"totalMarks\": 100,\n  \"maxMarks\": 100,\n  \"percentage\": 100,\n  \"passed\": true,\n  \"summary\": {\n    \"result\": \"PASS\",\n    \"score\": 100,\n    \"is_passed\": true,\n    \"critical_failure\": false,\n    \"critical_failure_reason\": \"\"\n  },\n  \"scores_breakdown\": {\n    \"horn_score\": 15,\n    \"signal_observation_score\": 15,\n    \"driver_reaction_score\": 25,\n    \"brake_application_score\": 20,\n    \"speed_control_score\": 25\n  },\n  \"mistakes\": [],\n  \"started_at\": \"2026-09-04T10:00:00Z\",\n  \"completed_at\": \"2026-09-04T10:05:30Z\"\n}"
+            }
+          ],
+          "id": "53815607-d66946fb-fb31-4438-8f29-6f999638c2c3"
+        },
+        {
+          "name": "Submit Attempt - Module 3 (Rear Collision in Automatic Section)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"USER_12345\",\n  \"session_id\": \"SESS_987654321\",\n  \"module_id\": 3,\n  \"module_name\": \"Rear Collision in Automatic Section\",\n  \"timestamp\": \"2026-08-31T14:30:00Z\",\n  \"summary\": {\n    \"result\": \"PASS\",\n    \"score\": 100,\n    \"is_passed\": true,\n    \"critical_failure\": false,\n    \"critical_failure_reason\": \"\"\n  },\n  \"scores_breakdown\": {\n    \"signal_observation_score\": 25,\n    \"max_speed_limit_score\": 10,\n    \"signal_speed_control_score\": 15,\n    \"brake_regen_score\": 15,\n    \"red_signal_score\": 25,\n    \"restricted_speed_score\": 10\n  },\n  \"performance\": {\n    \"signal_observation\": \"PASS\",\n    \"speed_control\": \"PASS\",\n    \"brake_regen_response\": \"PASS\",\n    \"red_signal_response\": \"PASS\",\n    \"restricted_speed_control\": \"PASS\",\n    \"train_control\": \"PASS\"\n  },\n  \"telemetry\": {\n    \"max_speed_kph\": 72.4,\n    \"speed_limit_kph\": 75.0,\n    \"avg_speed_kph\": 36.8,\n    \"service_brake_used\": true,\n    \"emergency_brake_used\": false,\n    \"horn_used\": true,\n    \"brake_applications_count\": 4,\n    \"harsh_braking_events\": 0\n  },\n  \"signal_records\": [\n    {\n      \"signal_name\": \"AUTO_SIG_801\",\n      \"aspect\": \"DoubleYellow\",\n      \"entry_speed_kph\": 72.4,\n      \"exit_speed_kph\": 55.0,\n      \"speed_reduction_kph\": 17.4,\n      \"reaction_time_seconds\": 1.65,\n      \"brake_used\": true,\n      \"regen_used\": false,\n      \"speed_compliant\": true\n    },\n    {\n      \"signal_name\": \"AUTO_SIG_803\",\n      \"aspect\": \"Yellow\",\n      \"entry_speed_kph\": 54.0,\n      \"exit_speed_kph\": 28.0,\n      \"speed_reduction_kph\": 26.0,\n      \"reaction_time_seconds\": 1.4,\n      \"brake_used\": true,\n      \"regen_used\": false,\n      \"speed_compliant\": true\n    },\n    {\n      \"signal_name\": \"AUTO_SIG_805\",\n      \"aspect\": \"Red\",\n      \"entry_speed_kph\": 26.5,\n      \"exit_speed_kph\": 0.0,\n      \"speed_reduction_kph\": 26.5,\n      \"reaction_time_seconds\": 1.25,\n      \"brake_used\": true,\n      \"regen_used\": false,\n      \"speed_compliant\": true\n    },\n    {\n      \"signal_name\": \"AUTO_SIG_807\",\n      \"aspect\": \"DoubleYellow\",\n      \"entry_speed_kph\": 9.8,\n      \"exit_speed_kph\": 52.0,\n      \"speed_reduction_kph\": 0.0,\n      \"reaction_time_seconds\": 1.9,\n      \"brake_used\": false,\n      \"regen_used\": false,\n      \"speed_compliant\": true\n    }\n  ],\n  \"mistakes\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts"
+              ]
+            },
+            "description": "Submits assessment data for Module 3: Rear Collision in Automatic Section. Evaluates signal observation (25 pts), speed limit (10 pts), caution speed control (15 pts), brake/regen (15 pts), red signal compliance (25 pts), and restricted speed running <= 15 KPH (10 pts)."
+          },
+          "response": [
+            {
+              "name": "201 Created - Module 3 Attempt Ingested",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"user_id\": 2,\n  \"module_id\": 3,\n  \"score\": 100\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/attempts"
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": 3,\n  \"user_id\": 2,\n  \"user_email\": \"user@gmail.com\",\n  \"module_id\": 3,\n  \"module_name\": \"Rear Collision in Automatic Section\",\n  \"assessment_result\": \"PASS\",\n  \"score\": 100,\n  \"passed\": true,\n  \"started_at\": \"2026-08-31T14:15:00.000Z\",\n  \"completed_at\": \"2026-08-31T14:30:00.000Z\"\n}"
+            }
+          ],
+          "id": "53815607-7f1d1252-ac44-4d1e-895b-e41e6b879bf1"
+        },
+        {
+          "name": "Submit Attempt - Module 4 (Derailment on Adjacent Line)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"USER_12345\",\n  \"session_id\": \"SESS_987654321\",\n  \"module_id\": 4,\n  \"module_name\": \"Derailment on Adjacent Line\",\n  \"attempt_status\": \"Completed\",\n  \"assessment_result\": \"PASS\",\n  \"score\": 100,\n  \"summary\": {\n    \"result\": \"PASS\",\n    \"score\": 100,\n    \"is_passed\": true,\n    \"safe_stop_detected\": true,\n    \"collision_detected\": false\n  },\n  \"scores_breakdown\": {\n    \"firecracker_reaction_score\": 15,\n    \"brake_speed_reduction_score\": 15,\n    \"horn_score\": 10,\n    \"max_speed_limit_score\": 10,\n    \"train_control_score\": 10,\n    \"collision_safe_stop_score\": 40,\n    \"fog_weather_deduction\": 0\n  },\n  \"performance\": {\n    \"reaction_time_seconds\": 2.1,\n    \"firecracker_reaction\": \"PASS\",\n    \"brake_speed_reduction\": \"PASS\",\n    \"horn\": \"PASS\",\n    \"speed_control\": \"PASS\",\n    \"train_control\": \"PASS\",\n    \"collision_or_safe_stop\": \"SAFE_STOP\"\n  },\n  \"telemetry\": {\n    \"max_speed_kph\": 68.5,\n    \"speed_limit_kph\": 75.0,\n    \"avg_speed_kph\": 32.6,\n    \"service_brake_used\": true,\n    \"emergency_brake_used\": false,\n    \"horn_used\": true,\n    \"brake_applications_count\": 3,\n    \"harsh_braking_events\": 0\n  },\n  \"mistakes\": [],\n  \"started_at\": \"2026-09-03T13:10:00.000Z\",\n  \"completed_at\": \"2026-09-03T13:22:15.000Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts"
+              ]
+            },
+            "description": "Submits assessment data for Module 4: Derailment on Adjacent Line. Evaluates detonator/firecracker reaction, emergency brake application, warning horn sounding, and safe stop before track obstruction."
+          },
+          "response": [
+            {
+              "name": "201 Created - Module 4 Attempt Ingested",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"user_id\": 2,\n  \"module_id\": 4,\n  \"score\": 100\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/attempts"
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": 4,\n  \"user_id\": 2,\n  \"user_email\": \"user@gmail.com\",\n  \"module_id\": 4,\n  \"module_name\": \"Derailment on Adjacent Line\",\n  \"assessment_result\": \"PASS\",\n  \"score\": 100,\n  \"passed\": true,\n  \"started_at\": \"2026-09-03T13:10:00.000Z\",\n  \"completed_at\": \"2026-09-03T13:22:15.000Z\"\n}"
+            }
+          ],
+          "id": "53815607-5e66dc3b-ef42-4cd8-8694-195b8884ac1c"
+        },
+        {
+          "name": "Submit Attempt - Module 5 (Modified Semi-Automatic Signals)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": 12345,\n  \"user_email\": \"driver@railway.sim\",\n  \"module_id\": 5,\n  \"module_name\": \"Modified Semi-Automatic Signals\",\n  \"session_id\": \"SESS_SEMIAUTO_20260904_001215\",\n  \"attempt_status\": \"Completed\",\n  \"assessment_result\": \"PASS\",\n  \"score\": 100,\n  \"summary\": {\n    \"result\": \"PASS\",\n    \"score\": 100,\n    \"is_passed\": true,\n    \"critical_failure\": false,\n    \"critical_failure_reason\": \"\"\n  },\n  \"scores_breakdown\": {\n    \"max_speed_limit_score\": 5,\n    \"double_yellow_speed_score\": 12,\n    \"signal_speed_control_score\": 13,\n    \"red_signal_score\": 18,\n    \"restricted_speed_score\": 8,\n    \"brake_regen_score\": 44\n  },\n  \"performance\": {\n    \"max_speed_limit\": \"PASS\",\n    \"speed_control\": \"PASS\",\n    \"brake_regen_response\": \"PASS\",\n    \"red_signal_response\": \"PASS\",\n    \"restricted_speed_control\": \"PASS\",\n    \"train_control\": \"PASS\"\n  },\n  \"telemetry\": {\n    \"max_speed_kph\": 58.5,\n    \"speed_limit_kph\": 75.0,\n    \"avg_speed_kph\": 24.2,\n    \"service_brake_used\": true,\n    \"emergency_brake_used\": false,\n    \"horn_used\": true,\n    \"brake_applications_count\": 2,\n    \"emergency_brake_count\": 0,\n    \"harsh_braking_events\": 0\n  },\n  \"signal_records\": [\n    {\n      \"signal_name\": \"STARTER_SIGNAL\",\n      \"aspect\": \"Green\",\n      \"entry_speed_kph\": 0.0,\n      \"exit_speed_kph\": 15.2,\n      \"speed_reduction_kph\": 0.0,\n      \"reaction_time_seconds\": 0.0,\n      \"brake_used\": false,\n      \"regen_used\": false,\n      \"speed_compliant\": true\n    },\n    {\n      \"signal_name\": \"ABS_SIG_810\",\n      \"aspect\": \"DoubleYellow\",\n      \"entry_speed_kph\": 58.5,\n      \"exit_speed_kph\": 55.0,\n      \"speed_reduction_kph\": 3.5,\n      \"reaction_time_seconds\": 2.1,\n      \"brake_used\": true,\n      \"regen_used\": false,\n      \"speed_compliant\": true\n    },\n    {\n      \"signal_name\": \"ABS_SIG_808\",\n      \"aspect\": \"Yellow\",\n      \"entry_speed_kph\": 28.4,\n      \"exit_speed_kph\": 22.0,\n      \"speed_reduction_kph\": 6.4,\n      \"reaction_time_seconds\": 1.8,\n      \"brake_used\": true,\n      \"regen_used\": false,\n      \"speed_compliant\": true\n    },\n    {\n      \"signal_name\": \"ABS_SIG_806\",\n      \"aspect\": \"Red\",\n      \"entry_speed_kph\": 12.0,\n      \"exit_speed_kph\": 0.0,\n      \"speed_reduction_kph\": 12.0,\n      \"reaction_time_seconds\": 3.4,\n      \"brake_used\": true,\n      \"regen_used\": false,\n      \"speed_compliant\": true\n    },\n    {\n      \"signal_name\": \"ABS_SIG_804\",\n      \"aspect\": \"DoubleYellow\",\n      \"entry_speed_kph\": 9.5,\n      \"exit_speed_kph\": 9.5,\n      \"speed_reduction_kph\": 0.0,\n      \"reaction_time_seconds\": 0.0,\n      \"brake_used\": false,\n      \"regen_used\": false,\n      \"speed_compliant\": true\n    },\n    {\n      \"signal_name\": \"ABS_SIG_802\",\n      \"aspect\": \"Yellow\",\n      \"entry_speed_kph\": 9.2,\n      \"exit_speed_kph\": 8.5,\n      \"speed_reduction_kph\": 0.7,\n      \"reaction_time_seconds\": 0.0,\n      \"brake_used\": false,\n      \"regen_used\": false,\n      \"speed_compliant\": true\n    },\n    {\n      \"signal_name\": \"HOME_SIG_TRAIN_AHEAD\",\n      \"aspect\": \"Red\",\n      \"entry_speed_kph\": 8.0,\n      \"exit_speed_kph\": 0.0,\n      \"speed_reduction_kph\": 8.0,\n      \"reaction_time_seconds\": 4.1,\n      \"brake_used\": true,\n      \"regen_used\": false,\n      \"speed_compliant\": true\n    }\n  ],\n  \"mistakes\": [],\n  \"timestamp\": \"2026-09-04T00:12:15Z\",\n  \"started_at\": \"2026-09-04T00:07:15.000Z\",\n  \"completed_at\": \"2026-09-04T00:12:15.000Z\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts"
+              ]
+            },
+            "description": "Submits assessment data for Module 5: Modified Semi-Automatic Signals. Evaluates starter departure & speed limit adherence (5 pts), Double Yellow speed control <= 60 km/h (12 pts), Yellow speed control <= 30 km/h (13 pts), Red 806 full stop & 20s pause (18 pts), restricted speed <= 10 km/h (8 pts), and accident prevention safe stop (44 pts)."
+          },
+          "response": [
+            {
+              "name": "201 Created - Module 5 Attempt Ingested",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"user_id\": 12345,\n  \"module_id\": 5,\n  \"score\": 100\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/attempts"
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": 5,\n  \"user_id\": 12345,\n  \"user_email\": \"driver@railway.sim\",\n  \"module_id\": 5,\n  \"module_name\": \"Modified Semi-Automatic Signals\",\n  \"session_id\": \"SESS_SEMIAUTO_20260904_001215\",\n  \"attempt_status\": \"Completed\",\n  \"assessment_result\": \"PASS\",\n  \"result\": \"PASS\",\n  \"score\": 100,\n  \"totalMarks\": 100,\n  \"maxMarks\": 100,\n  \"percentage\": 100,\n  \"passed\": true,\n  \"summary\": {\n    \"result\": \"PASS\",\n    \"score\": 100,\n    \"is_passed\": true,\n    \"critical_failure\": false,\n    \"critical_failure_reason\": \"\"\n  },\n  \"scores_breakdown\": {\n    \"max_speed_limit_score\": 5,\n    \"double_yellow_speed_score\": 12,\n    \"signal_speed_control_score\": 13,\n    \"red_signal_score\": 18,\n    \"restricted_speed_score\": 8,\n    \"brake_regen_score\": 44\n  },\n  \"mistakes\": [],\n  \"started_at\": \"2026-09-04T00:07:15.000Z\",\n  \"completed_at\": \"2026-09-04T00:12:15.000Z\"\n}"
+            }
+          ],
+          "id": "53815607-18600579-a7bf-4d51-a951-b4e6ae61ca80"
+        },
+        {
+          "name": "Get All Attempts (Attempt History)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts"
+              ]
+            },
+            "description": "Fetches all completed and ongoing simulation attempts, used to power crew training statistics, 7-day volume charts, and pass/fail analytics."
+          },
+          "response": [
+            {
+              "name": "200 OK - Attempts List",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/attempts"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "[\n  {\n    \"id\": 1,\n    \"user_id\": 2,\n    \"user_email\": \"user@gmail.com\",\n    \"session_id\": \"SESS_SPAD_20260903\",\n    \"module_id\": 1,\n    \"module_name\": \"SPAD\",\n    \"attempt_status\": \"Completed\",\n    \"assessment_result\": \"PASS\",\n    \"result\": \"PASS\",\n    \"score\": 100,\n    \"summary\": {\n      \"result\": \"PASS\",\n      \"score\": 100,\n      \"is_passed\": true\n    },\n    \"scores_breakdown\": {\n      \"yellow_recognition_score\": 15,\n      \"horn_usage_score\": 10,\n      \"reaction_time_score\": 15,\n      \"max_speed_limit_score\": 10,\n      \"yellow_speed_control_score\": 10,\n      \"braking_control_score\": 15,\n      \"red_signal_stop_score\": 25\n    },\n    \"mistakes\": [],\n    \"started_at\": \"2026-09-03T10:00:00.000Z\",\n    \"completed_at\": \"2026-09-03T10:12:45.000Z\"\n  }\n]"
+            }
+          ],
+          "id": "53815607-f12e0b45-e09f-414f-a9d7-ecbfe19c8e30"
+        },
+        {
+          "name": "Get Attempt By ID (Single Scorecard)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1",
+                  "description": "Numeric ID of the attempt"
+                }
+              ]
+            },
+            "description": "Retrieves full attempt details, telemetry breakdown, signal observation records, and mistakes log for a specific attempt ID."
+          },
+          "response": [
+            {
+              "name": "200 OK - Attempt Found",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/attempts/1"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": 1,\n  \"user_id\": 2,\n  \"user_email\": \"user@gmail.com\",\n  \"session_id\": \"SESS_SPAD_20260903\",\n  \"module_id\": 1,\n  \"module_name\": \"SPAD\",\n  \"attempt_status\": \"Completed\",\n  \"assessment_result\": \"PASS\",\n  \"result\": \"PASS\",\n  \"score\": 100,\n  \"totalMarks\": 100,\n  \"maxMarks\": 100,\n  \"percentage\": 100,\n  \"passed\": true,\n  \"summary\": {\n    \"result\": \"PASS\",\n    \"score\": 100,\n    \"is_passed\": true\n  },\n  \"scores_breakdown\": {\n    \"yellow_recognition_score\": 15,\n    \"horn_usage_score\": 10,\n    \"reaction_time_score\": 15,\n    \"max_speed_limit_score\": 10,\n    \"yellow_speed_control_score\": 10,\n    \"braking_control_score\": 15,\n    \"red_signal_stop_score\": 25\n  },\n  \"performance\": {\n    \"reaction_time_seconds\": 2.1,\n    \"reaction_time_benchmark\": \"<= 3.0s\",\n    \"yellow_recognition\": \"PASS\",\n    \"speed_control\": \"PASS\",\n    \"braking_control\": \"PASS\",\n    \"horn\": \"PASS\",\n    \"train_control\": \"PASS\",\n    \"red_signal_stop\": \"PASS\"\n  },\n  \"telemetry\": {\n    \"max_speed_kph\": 74.2,\n    \"speed_limit_kph\": 75.0,\n    \"avg_speed_kph\": 38.5,\n    \"brake_applications_count\": 3,\n    \"emergency_brake_count\": 0,\n    \"service_brake_used\": true,\n    \"emergency_brake_used\": false,\n    \"horn_used\": true,\n    \"harsh_braking_events\": 0\n  },\n  \"signal_records\": [\n    {\n      \"signal_name\": \"TWB_ADVANCED_STARTER\",\n      \"aspect\": \"Green\",\n      \"entry_speed_kph\": 0.0,\n      \"exit_speed_kph\": 35.0,\n      \"speed_reduction_kph\": 0.0,\n      \"reaction_time_seconds\": 0.0,\n      \"brake_used\": false,\n      \"regen_used\": false,\n      \"speed_compliant\": true\n    },\n    {\n      \"signal_name\": \"TWB_HOME_SIGNAL\",\n      \"aspect\": \"Red\",\n      \"entry_speed_kph\": 28.5,\n      \"exit_speed_kph\": 0.0,\n      \"speed_reduction_kph\": 28.5,\n      \"reaction_time_seconds\": 2.1,\n      \"brake_used\": true,\n      \"regen_used\": false,\n      \"speed_compliant\": true\n    }\n  ],\n  \"mistakes\": [],\n  \"started_at\": \"2026-09-03T10:00:00.000Z\",\n  \"completed_at\": \"2026-09-03T10:12:45.000Z\"\n}"
+            },
+            {
+              "name": "400 Bad Request - Invalid ID",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/attempts/invalid_id"
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Invalid attempt ID\"\n}"
+            },
+            {
+              "name": "404 Not Found",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/attempts/99999"
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Attempt not found\"\n}"
+            }
+          ],
+          "id": "53815607-b080378f-25a2-4208-a7ba-215a7be52f7a"
+        }
+      ],
+      "id": "53815607-f0fe246d-03bc-49aa-a3a8-c34a8e1d4fcb"
+    },
+    {
+      "name": "3. User Management & Permissions",
+      "description": "Endpoints for managing users, updating account details, passwords, roles, status, and module permission flags (assistance & animation access).",
+      "id": "53815607-2cbb0759-a86f-4e2d-8610-1cbad2808024",
+      "item": [
+        {
+          "name": "Get All Users",
+          "id": "53815607-55a6fe20-dfa1-491d-b265-360ceaad6b7d",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users"
+              ]
+            },
+            "description": "Fetches the complete list of registered crew and admin users with their roles, active status, last login timestamps, and module permissions."
+          },
+          "response": [
+            {
+              "name": "200 OK - Users List",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/users"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "[\n  {\n    \"id\": 1,\n    \"email\": \"admin@gmail.com\",\n    \"role\": \"admin\",\n    \"status\": true,\n    \"last_login\": \"2026-09-03 15:30:00\",\n    \"spad_assistance_allowed\": true,\n    \"spad_animation_allowed\": true,\n    \"lc_gate_assistance_allowed\": true,\n    \"lc_gate_animation_allowed\": true,\n    \"rear_collision_assistance_allowed\": true,\n    \"rear_collision_animation_allowed\": true,\n    \"derailment_adjacent_line_assistance_allowed\": true,\n    \"derailment_adjacent_line_animation_allowed\": true,\n    \"wrong_procedure_semi_auto_assistance_allowed\": true,\n    \"wrong_procedure_semi_auto_animation_allowed\": true\n  },\n  {\n    \"id\": 2,\n    \"email\": \"user@gmail.com\",\n    \"role\": \"crew\",\n    \"status\": true,\n    \"last_login\": \"2026-09-03 14:00:00\",\n    \"spad_assistance_allowed\": true,\n    \"spad_animation_allowed\": true,\n    \"lc_gate_assistance_allowed\": true,\n    \"lc_gate_animation_allowed\": true,\n    \"rear_collision_assistance_allowed\": true,\n    \"rear_collision_animation_allowed\": true,\n    \"derailment_adjacent_line_assistance_allowed\": true,\n    \"derailment_adjacent_line_animation_allowed\": true,\n    \"wrong_procedure_semi_auto_assistance_allowed\": true,\n    \"wrong_procedure_semi_auto_animation_allowed\": true\n  }\n]"
+            }
+          ]
+        },
+        {
+          "name": "Get User By ID (Profile & Permissions)",
+          "id": "53815607-cf197c5a-7fa7-4fd0-9fd4-caa2e2e21aaf",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "2",
+                  "description": "Numeric ID of the user"
+                }
+              ]
+            },
+            "description": "Fetches the profile details, role, status, and module permission flags (assistance allowed, animation allowed) for a specific user ID."
+          },
+          "response": [
+            {
+              "name": "200 OK - User Found",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/users/2"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": 2,\n  \"email\": \"user@gmail.com\",\n  \"role\": \"crew\",\n  \"status\": true,\n  \"last_login\": \"2026-09-03 14:00:00\",\n  \"spad_assistance_allowed\": true,\n  \"spad_animation_allowed\": true,\n  \"lc_gate_assistance_allowed\": true,\n  \"lc_gate_animation_allowed\": true,\n  \"rear_collision_assistance_allowed\": true,\n  \"rear_collision_animation_allowed\": true,\n  \"derailment_adjacent_line_assistance_allowed\": true,\n  \"derailment_adjacent_line_animation_allowed\": true,\n  \"wrong_procedure_semi_auto_assistance_allowed\": true,\n  \"wrong_procedure_semi_auto_animation_allowed\": true\n}"
+            },
+            {
+              "name": "404 Not Found",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/users/99999"
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"User not found\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Update User (PUT Details, Status & Permissions)",
+          "id": "53815607-fe4b0dd2-17ca-4521-95fd-1e39d76b01b0",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"user@gmail.com\",\n  \"role\": \"crew\",\n  \"status\": true,\n  \"password\": \"newpassword123\",\n  \"spad_allowed\": true,\n  \"spad_assistance_allowed\": true,\n  \"spad_animation_allowed\": true,\n  \"lc_gate_allowed\": true,\n  \"lc_gate_assistance_allowed\": true,\n  \"lc_gate_animation_allowed\": true,\n  \"rear_collision_allowed\": true,\n  \"rear_collision_assistance_allowed\": true,\n  \"rear_collision_animation_allowed\": true,\n  \"derailment_adjacent_line_allowed\": true,\n  \"derailment_adjacent_line_assistance_allowed\": true,\n  \"derailment_adjacent_line_animation_allowed\": true,\n  \"wrong_procedure_semi_auto_allowed\": true,\n  \"wrong_procedure_semi_auto_assistance_allowed\": true,\n  \"wrong_procedure_semi_auto_animation_allowed\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/users/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "2",
+                  "description": "Numeric ID of the user to update"
+                }
+              ]
+            },
+            "description": "Updates a user profile, role (admin/crew), active status (true/false), password, and individual module permission flags (e.g. assistance and animation permissions)."
+          },
+          "response": [
+            {
+              "name": "200 OK - User Updated Successfully",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"user@gmail.com\",\n  \"role\": \"crew\",\n  \"status\": true,\n  \"spad_assistance_allowed\": true,\n  \"spad_animation_allowed\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/users/2"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": 2,\n  \"email\": \"user@gmail.com\",\n  \"role\": \"crew\",\n  \"status\": true,\n  \"last_login\": \"2026-09-03 14:00:00\",\n  \"spad_assistance_allowed\": true,\n  \"spad_animation_allowed\": true,\n  \"lc_gate_assistance_allowed\": true,\n  \"lc_gate_animation_allowed\": true,\n  \"rear_collision_assistance_allowed\": true,\n  \"rear_collision_animation_allowed\": true,\n  \"derailment_adjacent_line_assistance_allowed\": true,\n  \"derailment_adjacent_line_animation_allowed\": true,\n  \"wrong_procedure_semi_auto_assistance_allowed\": true,\n  \"wrong_procedure_semi_auto_animation_allowed\": true\n}"
+            },
+            {
+              "name": "404 Not Found - User Not Found",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"unknown@example.com\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/users/99999"
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"User not found or update failed\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Create User (POST New Crew/Admin)",
+          "id": "53815607-beeae415-35c0-492d-bf72-ccf237b314aa",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"newdriver@railway.sim\",\n  \"password\": \"initialpassword123\",\n  \"role\": \"crew\",\n  \"status\": true,\n  \"spad_assistance_allowed\": true,\n  \"spad_animation_allowed\": true,\n  \"lc_gate_assistance_allowed\": true,\n  \"lc_gate_animation_allowed\": false,\n  \"rear_collision_assistance_allowed\": true,\n  \"rear_collision_animation_allowed\": false,\n  \"derailment_adjacent_line_assistance_allowed\": true,\n  \"derailment_adjacent_line_animation_allowed\": false,\n  \"wrong_procedure_semi_auto_assistance_allowed\": true,\n  \"wrong_procedure_semi_auto_animation_allowed\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users"
+              ]
+            },
+            "description": "Creates a new user record with email, initial password, role, status, and custom module permissions."
+          },
+          "response": [
+            {
+              "name": "201 Created - User Created",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"newdriver@railway.sim\",\n  \"password\": \"initialpassword123\",\n  \"role\": \"crew\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/users"
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": 3,\n  \"email\": \"newdriver@railway.sim\",\n  \"role\": \"crew\",\n  \"status\": true,\n  \"last_login\": null,\n  \"spad_assistance_allowed\": true,\n  \"spad_animation_allowed\": true,\n  \"lc_gate_assistance_allowed\": true,\n  \"lc_gate_animation_allowed\": false,\n  \"rear_collision_assistance_allowed\": true,\n  \"rear_collision_animation_allowed\": false,\n  \"derailment_adjacent_line_assistance_allowed\": true,\n  \"derailment_adjacent_line_animation_allowed\": false,\n  \"wrong_procedure_semi_auto_assistance_allowed\": true,\n  \"wrong_procedure_semi_auto_animation_allowed\": false\n}"
+            }
+          ]
+        },
+        {
+          "name": "Delete User",
+          "id": "53815607-cd69d701-962e-4acb-a42f-b5380707d2ba",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "3",
+                  "description": "Numeric ID of the user to delete"
+                }
+              ]
+            },
+            "description": "Deletes a user account by their user ID."
+          },
+          "response": [
+            {
+              "name": "200 OK - User Deleted",
+              "originalRequest": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/users/3"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true\n}"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "type": "string",
+      "description": "Base URL of the Railway Simulator Backend Server"
+    },
+    {
+      "key": "userId",
+      "value": "2",
+      "type": "string",
+      "description": "Default User ID for testing"
+    },
+    {
+      "key": "attemptId",
+      "value": "1",
+      "type": "string",
+      "description": "Default Attempt ID for testing"
+    }
+  ]
+}

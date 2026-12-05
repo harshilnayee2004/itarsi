@@ -1,0 +1,625 @@
+{
+  "info": {
+    "_postman_id": "8c6e4f9b-2c4a-4b8d-9e12-7a3f5c8d1b04",
+    "name": "Itarsi VR - WAP-7 Simulator & Questionnaire APIs",
+    "description": "Postman Collection for Itarsi VR (Electric Loco Shed, Itarsi — West Central Railway). Includes Authentication, User & Module/Submodule Permissions (1. Interior Module, 2. Exterior Module, 3. Starting Procedure, 4. Node Information, 5. Machine Room), Simulation Attempts, and VR Questionnaire APIs (fetch questions, check answer by question ID, store correct answers out of total).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "type": "string"
+    },
+    {
+      "key": "userId",
+      "value": "2",
+      "type": "string"
+    },
+    {
+      "key": "questionId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "attemptId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "resultId",
+      "value": "1",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Authentication",
+      "description": "Endpoints for crew and admin authentication.",
+      "item": [
+        {
+          "name": "User / Crew Login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"user@gmail.com\",\n  \"password\": \"user\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "login"]
+            },
+            "description": "Authenticates a crew member or administrator and returns user profile + module/submodule permissions."
+          },
+          "response": [
+            {
+              "name": "200 OK - Login Success",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"success\": true,\n  \"user\": {\n    \"id\": 2,\n    \"email\": \"user@gmail.com\",\n    \"role\": \"crew\",\n    \"status\": true,\n    \"interior_module_allowed\": true,\n    \"cab_familiarization_allowed\": true,\n    \"exterior_module_allowed\": true,\n    \"exterior_top_view_allowed\": true,\n    \"exterior_right_view_allowed\": true,\n    \"exterior_front_view_allowed\": true,\n    \"exterior_under_frame_view_allowed\": true,\n    \"starting_procedure_allowed\": true,\n    \"starting_procedure_mode_allowed\": true,\n    \"node_information_allowed\": true,\n    \"node_animation_mode_allowed\": true,\n    \"machine_room_allowed\": true,\n    \"machine_room_1_allowed\": true,\n    \"machine_room_2_allowed\": true\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get Current Session (/api/auth/me)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/me",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "me"]
+            },
+            "description": "Verifies the active session cookie and returns the authenticated user."
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "logout"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Users & Module Permissions",
+      "description": "Manage crew/admin users and their 5 main module + 9 submodule permissions.",
+      "item": [
+        {
+          "name": "Get All Users",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users"]
+            }
+          }
+        },
+        {
+          "name": "Get User by ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{userId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "{{userId}}"]
+            }
+          }
+        },
+        {
+          "name": "Create Crew User with Module Permissions",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"lp_itarsi_101\",\n  \"role\": \"crew\",\n  \"status\": true,\n  \"password\": \"password123\",\n  \"name\": \"Rajesh Verma\",\n  \"division\": \"Itarsi\",\n  \"designation\": \"Loco Pilot (Goods)\",\n  \"interior_module_allowed\": true,\n  \"cab_familiarization_allowed\": true,\n  \"exterior_module_allowed\": true,\n  \"exterior_top_view_allowed\": true,\n  \"exterior_right_view_allowed\": true,\n  \"exterior_front_view_allowed\": true,\n  \"exterior_under_frame_view_allowed\": true,\n  \"starting_procedure_allowed\": true,\n  \"starting_procedure_mode_allowed\": true,\n  \"node_information_allowed\": true,\n  \"node_animation_mode_allowed\": true,\n  \"machine_room_allowed\": true,\n  \"machine_room_1_allowed\": true,\n  \"machine_room_2_allowed\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/users",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users"]
+            }
+          }
+        },
+        {
+          "name": "Update User & Permissions",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"exterior_under_frame_view_allowed\": false,\n  \"machine_room_2_allowed\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{userId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "{{userId}}"]
+            }
+          }
+        },
+        {
+          "name": "Delete User",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{userId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "{{userId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Simulation Attempts",
+      "description": "Start, query, and submit VR module simulation attempts (Modules 1-5).",
+      "item": [
+        {
+          "name": "Get All Attempts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "attempts"]
+            }
+          }
+        },
+        {
+          "name": "Check Running Attempt for User",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts/start?user_id={{userId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "attempts", "start"],
+              "query": [
+                {
+                  "key": "user_id",
+                  "value": "{{userId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Start Attempt (by module_id or module_name)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": 2,\n  \"module_id\": 1,\n  \"module_name\": \"Interior Module\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts/start",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "attempts", "start"]
+            },
+            "description": "Starts a running attempt. Supports module_id (1=Interior Module, 2=Exterior Module, 3=Starting Procedure, 4=Node Information, 5=Machine Room) or module_name / submodule name (e.g. 'Cab Familiarization')."
+          }
+        },
+        {
+          "name": "Submit / Complete Attempt",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": 2,\n  \"attempt_id\": 1,\n  \"module_id\": 3,\n  \"module_name\": \"Starting Procedure\",\n  \"score\": 90,\n  \"result\": \"PASS\",\n  \"mistakes\": [\n    {\n      \"type\": \"Sequence Delay\",\n      \"description\": \"Waited extra time before closing BLDJ at Node 550\",\n      \"penalty\": 10\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts/submit",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "attempts", "submit"]
+            }
+          }
+        },
+        {
+          "name": "Get Attempt by ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts/{{attemptId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "attempts", "{{attemptId}}"]
+            }
+          }
+        },
+        {
+          "name": "Delete Attempt by ID",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts/{{attemptId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "attempts", "{{attemptId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Questionnaire (Questions & Answer Check)",
+      "description": "Admin CRUD for unlimited 4-option questions and VR endpoints to fetch questions and check answers by question ID.",
+      "item": [
+        {
+          "name": "[VR] Fetch Active Questions (Omits Correct Answer)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/questions",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "questions"]
+            },
+            "description": "Used by the VR application to fetch all active questions with 4 options. Does not expose correct_option."
+          },
+          "response": [
+            {
+              "name": "200 OK - VR Questions List",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"total\": 1,\n  \"questions\": [\n    {\n      \"id\": 1,\n      \"question_text\": \"Which switch closes the VCB (DJ) after Node 550 in WAP-7?\",\n      \"option_a\": \"ZPT Switch\",\n      \"option_b\": \"BLDJ Switch\",\n      \"option_c\": \"BL Key\",\n      \"option_d\": \"Reverser\",\n      \"options\": [\n        { \"key\": \"A\", \"text\": \"ZPT Switch\" },\n        { \"key\": \"B\", \"text\": \"BLDJ Switch\" },\n        { \"key\": \"C\", \"text\": \"BL Key\" },\n        { \"key\": \"D\", \"text\": \"Reverser\" }\n      ],\n      \"module_id\": 3,\n      \"is_active\": true,\n      \"created_at\": \"2026-12-05T06:00:00.000Z\",\n      \"updated_at\": \"2026-12-05T06:00:00.000Z\"\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "[VR] Fetch Active Questions Filtered by Module",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/questions?module_id=3",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "questions"],
+              "query": [
+                {
+                  "key": "module_id",
+                  "value": "3"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "[Admin] Fetch All Questions (Includes Inactive & Correct Answer)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/questions?include_inactive=true&include_answer=true",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "questions"],
+              "query": [
+                {
+                  "key": "include_inactive",
+                  "value": "true"
+                },
+                {
+                  "key": "include_answer",
+                  "value": "true"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "[Admin] Create Question (4 Options, 1 Correct)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question_text\": \"Which switch closes the VCB (DJ) after Node 550 in WAP-7?\",\n  \"option_a\": \"ZPT Switch\",\n  \"option_b\": \"BLDJ Switch\",\n  \"option_c\": \"BL Key\",\n  \"option_d\": \"Reverser\",\n  \"correct_option\": \"B\",\n  \"module_id\": 3,\n  \"is_active\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/questions",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "questions"]
+            }
+          }
+        },
+        {
+          "name": "Get Question by ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/questions/{{questionId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "questions", "{{questionId}}"]
+            }
+          }
+        },
+        {
+          "name": "[Admin] Update Question by ID",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question_text\": \"Which switch is used to close DJ after Node 550 in WAP-7?\",\n  \"correct_option\": \"B\",\n  \"is_active\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/questions/{{questionId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "questions", "{{questionId}}"]
+            }
+          }
+        },
+        {
+          "name": "[Admin] Delete Question by ID",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/questions/{{questionId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "questions", "{{questionId}}"]
+            }
+          }
+        },
+        {
+          "name": "[VR] Check Answer by Question ID (Body)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question_id\": 1,\n  \"selected_option\": \"B\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/questions/check",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "questions", "check"]
+            },
+            "description": "Validates the user's selected option ('A', 'B', 'C', or 'D') against the question ID and returns is_correct + correct_option."
+          },
+          "response": [
+            {
+              "name": "200 OK - Answer Checked",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"question_id\": 1,\n  \"selected_option\": \"B\",\n  \"selected_text\": \"BLDJ Switch\",\n  \"correct_option\": \"B\",\n  \"correct_text\": \"BLDJ Switch\",\n  \"is_correct\": true\n}"
+            }
+          ]
+        },
+        {
+          "name": "[VR] Check Answer by Question ID (Path Param)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"selected_option\": \"B\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/questions/{{questionId}}/check",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "questions", "{{questionId}}", "check"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Questionnaire Results (Score Storage)",
+      "description": "Store and retrieve user questionnaire scores (correct answers out of total).",
+      "item": [
+        {
+          "name": "[VR] Store Questionnaire Score (Explicit Counts)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": 2,\n  \"module_id\": 3,\n  \"correct_answers\": 8,\n  \"total_questions\": 10,\n  \"answers\": [\n    { \"question_id\": 1, \"selected_option\": \"B\" }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/questionnaire/results",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "questionnaire", "results"]
+            },
+            "description": "Stores correct_answers out of total_questions for a user (accepts user_id or user_email)."
+          }
+        },
+        {
+          "name": "[VR] Store Questionnaire Score (Auto-Graded from Answers)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_email\": \"user@gmail.com\",\n  \"answers\": [\n    { \"question_id\": 1, \"selected_option\": \"B\" },\n    { \"question_id\": 2, \"selected_option\": \"A\" }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/questionnaire/results",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "questionnaire", "results"]
+            },
+            "description": "When correct_answers/total_questions are omitted, the backend grades the answers array against the database and stores the score."
+          }
+        },
+        {
+          "name": "Get All Questionnaire Results",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/questionnaire/results",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "questionnaire", "results"]
+            }
+          }
+        },
+        {
+          "name": "Get Questionnaire Results by User ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/questionnaire/results?user_id={{userId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "questionnaire", "results"],
+              "query": [
+                {
+                  "key": "user_id",
+                  "value": "{{userId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Delete Questionnaire Result by ID",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/questionnaire/results?id={{resultId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "questionnaire", "results"],
+              "query": [
+                {
+                  "key": "id",
+                  "value": "{{resultId}}"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
