@@ -25,7 +25,7 @@ body {
   padding: 0;
   background-color: #f8faf9;
   background-image:
-    linear-gradient(rgba(248, 250, 249, 0.25), rgba(248, 250, 249, 0.52)),
+    linear-gradient(rgba(248, 250, 249, 0.35), rgba(248, 250, 249, 0.62)),
     url("/img/bg.png");
   background-size: cover;
   background-position: center;
@@ -41,12 +41,12 @@ body {
 
 /* Translucent Glassmorphism Elements */
 .glass-card {
-  background: rgba(255, 255, 255, 0.7) !important;
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.75) !important;
+  background: rgba(255, 255, 255, 0.86) !important;
+  backdrop-filter: blur(20px) saturate(1.2);
+  -webkit-backdrop-filter: blur(20px) saturate(1.2);
+  border: 1px solid rgba(255, 255, 255, 0.85) !important;
   border-radius: 0.75rem;
-  box-shadow: 0 4px 20px 0 rgba(0, 0, 0, 0.03);
+  box-shadow: 0 4px 20px 0 rgba(15, 23, 42, 0.05);
 }
 
 .glass-card-hover {
@@ -58,46 +58,46 @@ body {
 }
 
 .glass-card-hover:hover {
-  background: rgba(255, 255, 255, 0.86) !important;
+  background: rgba(255, 255, 255, 0.94) !important;
   border-color: #a7f3d0 !important;
   box-shadow: 0 8px 24px 0 rgba(46, 125, 91, 0.12);
 }
 
 .glass-panel {
-  background: rgba(255, 255, 255, 0.68) !important;
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.7) !important;
+  background: rgba(255, 255, 255, 0.85) !important;
+  backdrop-filter: blur(20px) saturate(1.2);
+  -webkit-backdrop-filter: blur(20px) saturate(1.2);
+  border: 1px solid rgba(255, 255, 255, 0.85) !important;
 }
 
 .glass-header {
-  background: rgba(255, 255, 255, 0.65) !important;
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border-bottom: 1px solid rgba(226, 236, 229, 0.65) !important;
+  background: rgba(255, 255, 255, 0.84) !important;
+  backdrop-filter: blur(20px) saturate(1.2);
+  -webkit-backdrop-filter: blur(20px) saturate(1.2);
+  border-bottom: 1px solid rgba(226, 236, 229, 0.75) !important;
 }
 
 .glass-modal {
-  background: rgba(255, 255, 255, 0.88) !important;
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
-  border: 1px solid rgba(255, 255, 255, 0.8) !important;
+  background: rgba(255, 255, 255, 0.94) !important;
+  backdrop-filter: blur(24px) saturate(1.2);
+  -webkit-backdrop-filter: blur(24px) saturate(1.2);
+  border: 1px solid rgba(255, 255, 255, 0.9) !important;
 }
 
-/* Translucent Card Overrides for Maximum Transparency */
+/* Translucent Card Overrides with High Readability */
 .bg-white {
-  background-color: rgba(255, 255, 255, 0.72) !important;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background-color: rgba(255, 255, 255, 0.86) !important;
+  backdrop-filter: blur(20px) saturate(1.2);
+  -webkit-backdrop-filter: blur(20px) saturate(1.2);
 }
 
 .bg-slate-50,
 .bg-slate-100 {
-  background-color: rgba(241, 245, 249, 0.65) !important;
+  background-color: rgba(241, 245, 249, 0.84) !important;
 }
 
 .bg-\[\#f8faf9\] {
-  background-color: rgba(248, 250, 249, 0.55) !important;
+  background-color: rgba(248, 250, 249, 0.82) !important;
 }
 
 .bg-\[\#fcfdfd\] {
@@ -146,21 +146,21 @@ body {
 }
 
 .custom-table th {
-  background: rgba(248, 250, 249, 0.7);
-  color: #64748b;
+  background: rgba(248, 250, 249, 0.88);
+  color: #475569;
   font-weight: 600;
   font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   padding: 0.75rem 1rem;
-  border-bottom: 1px solid rgba(226, 236, 229, 0.7);
+  border-bottom: 1px solid rgba(226, 236, 229, 0.8);
 }
 
 .custom-table td {
   padding: 0.75rem 1rem;
-  border-bottom: 1px solid rgba(241, 245, 243, 0.6);
+  border-bottom: 1px solid rgba(241, 245, 243, 0.75);
   font-size: 0.8125rem;
-  color: #1e293b;
+  color: #0f172a;
 }
 
 .custom-table tr:hover td {

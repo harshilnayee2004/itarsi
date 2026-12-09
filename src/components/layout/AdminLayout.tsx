@@ -58,7 +58,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
       <div className="flex flex-1 min-h-screen">
         {/* Sidebar */}
         <aside
-          className={`fixed lg:sticky top-0 h-screen w-60 bg-white/70 backdrop-blur-xl border-r border-[#e2ece5]/70 p-4 flex flex-col z-50 transition-transform duration-200 ${
+          className={`fixed lg:sticky top-0 h-screen w-60 bg-white/85 backdrop-blur-xl border-r border-[#e2ece5]/80 p-4 flex flex-col z-50 transition-transform duration-200 ${
             sidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
           }`}
         >
@@ -124,7 +124,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
 
           {/* User Info & Logout */}
           <div className="pt-3 border-t border-[#e2ece5]/70 space-y-2">
-            <div className="px-2.5 py-2 rounded-lg bg-white/60 backdrop-blur-md border border-[#e2ece5]/70">
+            <div className="px-2.5 py-2 rounded-lg bg-white/80 backdrop-blur-md border border-[#e2ece5]/80">
               <p className="text-xs font-medium text-slate-800 truncate">
                 {currentUser?.email || "admin"}
               </p>
@@ -135,7 +135,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
 
             <button
               onClick={handleLogout}
-              className="w-full flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200/80 bg-white/50 hover:bg-red-50 text-slate-600 hover:text-red-600 text-xs transition-colors"
+              className="w-full flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200/80 bg-white/75 hover:bg-red-50 text-slate-700 hover:text-red-600 text-xs transition-colors"
             >
               <LogOut size={13} />
               <span>Logout</span>
@@ -146,11 +146,11 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
         {/* Main Content */}
         <div className="flex-1 flex flex-col min-w-0">
           {/* Top Bar */}
-          <header className="sticky top-0 z-30 bg-white/65 backdrop-blur-xl border-b border-[#e2ece5]/70 px-4 sm:px-6 py-2.5 flex items-center justify-between">
+          <header className="sticky top-0 z-30 bg-white/85 backdrop-blur-xl border-b border-[#e2ece5]/80 px-4 sm:px-6 py-2.5 flex items-center justify-between">
             <div className="flex items-center gap-3">
               <button
                 onClick={() => setSidebarOpen(true)}
-                className="lg:hidden p-1.5 rounded bg-white/60 text-slate-600 hover:text-slate-900"
+                className="lg:hidden p-1.5 rounded bg-white/80 text-slate-700 hover:text-slate-900"
                 aria-label="Open sidebar"
               >
                 <Menu size={18} />
@@ -169,7 +169,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
             <div className="relative">
               <button
                 onClick={() => setProfileMenuOpen(!profileMenuOpen)}
-                className="flex items-center gap-2 px-2.5 py-1 rounded-md bg-white/70 hover:bg-[#ecfdf5] border border-[#e2ece5]/80 text-slate-800 text-xs font-medium transition-colors shadow-2xs backdrop-blur-md"
+                className="flex items-center gap-2 px-2.5 py-1 rounded-md bg-white/85 hover:bg-[#ecfdf5] border border-[#e2ece5]/80 text-slate-800 text-xs font-medium transition-colors shadow-2xs backdrop-blur-md"
               >
                 <div className="w-5 h-5 rounded bg-[#ecfdf5] text-[#2e7d5b] border border-[#a7f3d0] flex items-center justify-center font-bold text-[10px]">
                   A
