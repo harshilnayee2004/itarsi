@@ -26,7 +26,7 @@ body {
   background-color: #f8faf9;
   background-image:
     linear-gradient(rgba(248, 250, 249, 0.25), rgba(248, 250, 249, 0.52)),
-    url("/img/bg.jpg");
+    url("/img/bg.png");
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
