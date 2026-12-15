@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { createQuestion } from "@/lib/db";
-import { normalizeOptionKey, normalizeQuestionLanguage } from "@/lib/db/utils";
+import { normalizeOptionKey } from "@/lib/db/utils";
 import { formatQuestionResponse } from "@/lib/questionnaireHelpers";
-import type { QuestionLanguage, QuestionOptionKey } from "@/types";
+import type { QuestionOptionKey } from "@/types";
 
 export const dynamic = "force-dynamic";
 
@@ -45,15 +45,6 @@ function resolveModuleIdFromSheetName(sheetName: string): number | null {
   if (key.includes("node")) return 4;
   if (key.includes("machine")) return 5;
   return null;
-}
-
-function detectLanguage(
-  texts: string[],
-  explicitLanguage?: QuestionLanguage,
-): QuestionLanguage {
-  if (explicitLanguage) return explicitLanguage;
-  const devanagariRegex = /[\u0900-\u097F]/;
-  return texts.some((t) => devanagariRegex.test(t)) ? "hi" : "en";
 }
 
 function findColumnIndex(
@@ -107,14 +98,6 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-
-    const rawLang =
-      (formData.get("language") as string | null) ??
-      searchParams.get("language");
-    const explicitLanguage: QuestionLanguage | undefined =
-      rawLang && rawLang.trim() !== ""
-        ? normalizeQuestionLanguage(rawLang)
-        : undefined;
 
     const rawIsActive =
       (formData.get("is_active") as string | null) ??
@@ -260,11 +243,6 @@ export async function POST(request: Request) {
           continue;
         }
 
-        const language = detectLanguage(
-          [questionText, optionA, optionB, optionC, optionD],
-          explicitLanguage,
-        );
-
         if (dryRun) {
           summary.created += 1;
           createdQuestions.push({
@@ -276,7 +254,6 @@ export async function POST(request: Request) {
             option_c: optionC,
             option_d: optionD,
             correct_option: correctOption,
-            language,
             module_id: moduleId,
             is_active: isActive,
           });
@@ -288,7 +265,7 @@ export async function POST(request: Request) {
             option_c: optionC,
             option_d: optionD,
             correct_option: correctOption,
-            language,
+            language: "en",
             module_id: moduleId,
             is_active: isActive,
           });
