@@ -113,6 +113,7 @@ export class SqliteAdapter implements DatabaseAdapter {
         option_c TEXT NOT NULL,
         option_d TEXT NOT NULL,
         correct_option TEXT NOT NULL,
+        language TEXT NOT NULL DEFAULT 'en',
         module_id INTEGER DEFAULT NULL,
         is_active BOOLEAN NOT NULL DEFAULT 1,
         created_at DATETIME DEFAULT (datetime('now')),
@@ -178,6 +179,18 @@ export class SqliteAdapter implements DatabaseAdapter {
       }
     }
 
+    // Ensure questions table has language column
+    const questionCols = this.getQuestionColumns();
+    if (!questionCols.has("language")) {
+      try {
+        this.db.exec(
+          "ALTER TABLE questions ADD COLUMN language TEXT NOT NULL DEFAULT 'en'",
+        );
+      } catch {
+        // Column may already exist
+      }
+    }
+
     // Seed if empty
     const countRow = this.db
       .prepare("SELECT COUNT(*) as cnt FROM users")
@@ -200,6 +213,14 @@ export class SqliteAdapter implements DatabaseAdapter {
     const cols = this.db
       .prepare("PRAGMA table_info(password_reset_otps)")
       .all() as {
+      name: string;
+    }[];
+    return new Set(cols.map((c) => c.name));
+  }
+
+  private getQuestionColumns(): Set<string> {
+    if (!this.db) return new Set();
+    const cols = this.db.prepare("PRAGMA table_info(questions)").all() as {
       name: string;
     }[];
     return new Set(cols.map((c) => c.name));
@@ -863,6 +884,7 @@ export class SqliteAdapter implements DatabaseAdapter {
   public async getAllQuestions(options?: {
     activeOnly?: boolean;
     moduleId?: number | null;
+    language?: "en" | "hi";
   }): Promise<Question[]> {
     const db = this.getDb();
     const conditions: string[] = [];
@@ -874,6 +896,10 @@ export class SqliteAdapter implements DatabaseAdapter {
     if (options?.moduleId !== undefined && options?.moduleId !== null) {
       conditions.push("(module_id = ? OR module_id IS NULL)");
       params.push(options.moduleId);
+    }
+    if (options?.language) {
+      conditions.push("language = ?");
+      params.push(options.language);
     }
 
     const whereClause =
@@ -898,10 +924,10 @@ export class SqliteAdapter implements DatabaseAdapter {
     const stmt = db.prepare(`
       INSERT INTO questions (
         question_text, option_a, option_b, option_c, option_d,
-        correct_option, module_id, is_active, created_at, updated_at
+        correct_option, language, module_id, is_active, created_at, updated_at
       ) VALUES (
         @question_text, @option_a, @option_b, @option_c, @option_d,
-        @correct_option, @module_id, @is_active, @created_at, @updated_at
+        @correct_option, @language, @module_id, @is_active, @created_at, @updated_at
       )
     `);
     const info = stmt.run({
@@ -911,6 +937,7 @@ export class SqliteAdapter implements DatabaseAdapter {
       option_c: data.option_c.trim(),
       option_d: data.option_d.trim(),
       correct_option: data.correct_option,
+      language: data.language === "hi" ? "hi" : "en",
       module_id: data.module_id ?? null,
       is_active: data.is_active === false ? 0 : 1,
       created_at: nowIso,
@@ -938,6 +965,7 @@ export class SqliteAdapter implements DatabaseAdapter {
         option_c = @option_c,
         option_d = @option_d,
         correct_option = @correct_option,
+        language = @language,
         module_id = @module_id,
         is_active = @is_active,
         updated_at = @updated_at
@@ -950,6 +978,7 @@ export class SqliteAdapter implements DatabaseAdapter {
       option_c: (updates.option_c ?? current.option_c).trim(),
       option_d: (updates.option_d ?? current.option_d).trim(),
       correct_option: updates.correct_option ?? current.correct_option,
+      language: updates.language ?? current.language,
       module_id:
         updates.module_id !== undefined ? updates.module_id : current.module_id,
       is_active:

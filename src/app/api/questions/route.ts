@@ -19,6 +19,7 @@ export async function GET(request: Request) {
       searchParams.get("include_answer") === "true" ||
       searchParams.get("admin") === "true";
     const rawModuleId = searchParams.get("module_id");
+    const rawLanguage = searchParams.get("language");
 
     let moduleId: number | null | undefined;
     if (rawModuleId !== null && rawModuleId !== "") {
@@ -32,9 +33,22 @@ export async function GET(request: Request) {
       moduleId = parsed;
     }
 
+    let language: "en" | "hi" | undefined;
+    if (rawLanguage !== null && rawLanguage !== "") {
+      const normalized = rawLanguage.trim().toLowerCase();
+      if (normalized !== "en" && normalized !== "hi") {
+        return NextResponse.json(
+          { error: "language must be 'en' or 'hi'" },
+          { status: 400 },
+        );
+      }
+      language = normalized;
+    }
+
     const questions = await getAllQuestions({
       activeOnly: !includeInactive,
       moduleId,
+      language,
     });
 
     return NextResponse.json({

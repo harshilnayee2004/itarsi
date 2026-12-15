@@ -125,6 +125,7 @@ export class PostgresAdapter implements DatabaseAdapter {
           option_c TEXT NOT NULL,
           option_d TEXT NOT NULL,
           correct_option VARCHAR(10) NOT NULL,
+          language VARCHAR(10) NOT NULL DEFAULT 'en',
           module_id INTEGER DEFAULT NULL,
           is_active BOOLEAN NOT NULL DEFAULT TRUE,
           created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -169,6 +170,9 @@ export class PostgresAdapter implements DatabaseAdapter {
         ALTER TABLE users ADD COLUMN IF NOT EXISTS machine_room_allowed BOOLEAN NOT NULL DEFAULT TRUE;
         ALTER TABLE users ADD COLUMN IF NOT EXISTS machine_room_1_allowed BOOLEAN NOT NULL DEFAULT TRUE;
         ALTER TABLE users ADD COLUMN IF NOT EXISTS machine_room_2_allowed BOOLEAN NOT NULL DEFAULT TRUE;
+
+        -- Ensure questions table has language column
+        ALTER TABLE questions ADD COLUMN IF NOT EXISTS language VARCHAR(10) NOT NULL DEFAULT 'en';
       `);
 
       // Check if users table is empty and seed if needed
@@ -830,6 +834,7 @@ export class PostgresAdapter implements DatabaseAdapter {
   public async getAllQuestions(options?: {
     activeOnly?: boolean;
     moduleId?: number | null;
+    language?: "en" | "hi";
   }): Promise<Question[]> {
     await this.init();
     const conditions: string[] = [];
@@ -841,6 +846,10 @@ export class PostgresAdapter implements DatabaseAdapter {
     if (options?.moduleId !== undefined && options?.moduleId !== null) {
       params.push(options.moduleId);
       conditions.push(`(module_id = $${params.length} OR module_id IS NULL)`);
+    }
+    if (options?.language) {
+      params.push(options.language);
+      conditions.push(`language = $${params.length}`);
     }
 
     const whereClause =
@@ -868,8 +877,8 @@ export class PostgresAdapter implements DatabaseAdapter {
       `
       INSERT INTO questions (
         question_text, option_a, option_b, option_c, option_d,
-        correct_option, module_id, is_active, created_at, updated_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
+        correct_option, language, module_id, is_active, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())
       RETURNING *
       `,
       [
@@ -879,6 +888,7 @@ export class PostgresAdapter implements DatabaseAdapter {
         data.option_c.trim(),
         data.option_d.trim(),
         data.correct_option,
+        data.language === "hi" ? "hi" : "en",
         data.module_id ?? null,
         data.is_active !== false,
       ],
@@ -903,10 +913,11 @@ export class PostgresAdapter implements DatabaseAdapter {
         option_c = $4,
         option_d = $5,
         correct_option = $6,
-        module_id = $7,
-        is_active = $8,
+        language = $7,
+        module_id = $8,
+        is_active = $9,
         updated_at = NOW()
-      WHERE id = $9
+      WHERE id = $10
       RETURNING *
       `,
       [
@@ -916,6 +927,7 @@ export class PostgresAdapter implements DatabaseAdapter {
         (updates.option_c ?? current.option_c).trim(),
         (updates.option_d ?? current.option_d).trim(),
         updates.correct_option ?? current.correct_option,
+        updates.language ?? current.language,
         updates.module_id !== undefined ? updates.module_id : current.module_id,
         updates.is_active !== undefined ? updates.is_active : current.is_active,
         id,

@@ -375,6 +375,15 @@ export function normalizeOptionKey(val: unknown): QuestionOptionKey | null {
   return null;
 }
 
+export function normalizeQuestionLanguage(val: unknown): "en" | "hi" {
+  if (typeof val !== "string") return "en";
+  const s = val.trim().toLowerCase();
+  if (s === "hi" || s === "hindi" || s === "krutidev" || s === "kruti_dev") {
+    return "hi";
+  }
+  return "en";
+}
+
 export function mapQuestionRow(row: RawQuestionRow): Question {
   const normalized = normalizeOptionKey(row.correct_option) || "A";
   return {
@@ -385,6 +394,7 @@ export function mapQuestionRow(row: RawQuestionRow): Question {
     option_c: row.option_c,
     option_d: row.option_d,
     correct_option: normalized,
+    language: normalizeQuestionLanguage(row.language),
     module_id:
       row.module_id !== null && row.module_id !== undefined
         ? Number(row.module_id)

@@ -283,6 +283,8 @@ export interface UserDashboardStats {
 
 export type QuestionOptionKey = "A" | "B" | "C" | "D";
 
+export type QuestionLanguage = "en" | "hi";
+
 export interface Question {
   id: number;
   question_text: string;
@@ -291,6 +293,7 @@ export interface Question {
   option_c: string;
   option_d: string;
   correct_option: QuestionOptionKey;
+  language: QuestionLanguage;
   module_id: number | null;
   is_active: boolean;
   created_at: string;
@@ -304,6 +307,7 @@ export interface CreateQuestionInput {
   option_c: string;
   option_d: string;
   correct_option: QuestionOptionKey;
+  language?: QuestionLanguage;
   module_id?: number | null;
   is_active?: boolean;
 }

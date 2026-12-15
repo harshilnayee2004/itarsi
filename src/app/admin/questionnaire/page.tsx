@@ -16,8 +16,12 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import AdminLayout from "@/components/layout/AdminLayout";
 import DeleteModal from "@/components/modals/DeleteModal";
 import QuestionModal from "@/components/modals/QuestionModal";
-import { MODULE_ID_TO_NAME } from "@/lib/constants";
-import type { Question, QuestionnaireResult, QuestionOptionKey } from "@/types";
+import { MODULE_CATALOG, MODULE_ID_TO_NAME } from "@/lib/constants";
+import type {
+  Question,
+  QuestionnaireResult,
+  QuestionOptionKey,
+} from "@/types";
 
 type TabType = "questions" | "results";
 
@@ -47,6 +51,7 @@ export default function AdminQuestionnairePage() {
   const [results, setResults] = useState<QuestionnaireResult[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
+  const [moduleFilter, setModuleFilter] = useState<string>("all");
 
   // Question modal state
   const [isQuestionModalOpen, setIsQuestionModalOpen] = useState(false);
@@ -106,17 +111,28 @@ export default function AdminQuestionnairePage() {
 
   const filteredQuestions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return questions;
-    return questions.filter(
-      (item) =>
+    return questions.filter((item) => {
+      if (moduleFilter === "general" && item.module_id !== null) {
+        return false;
+      }
+      if (
+        moduleFilter !== "all" &&
+        moduleFilter !== "general" &&
+        item.module_id !== Number(moduleFilter)
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         item.question_text.toLowerCase().includes(q) ||
         item.option_a.toLowerCase().includes(q) ||
         item.option_b.toLowerCase().includes(q) ||
         item.option_c.toLowerCase().includes(q) ||
         item.option_d.toLowerCase().includes(q) ||
-        String(item.id).includes(q),
-    );
-  }, [questions, searchQuery]);
+        String(item.id).includes(q)
+      );
+    });
+  }, [questions, searchQuery, moduleFilter]);
 
   const filteredResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -146,6 +162,7 @@ export default function AdminQuestionnairePage() {
     option_c: string;
     option_d: string;
     correct_option: QuestionOptionKey;
+    language: "en" | "hi";
     module_id: number | null;
     is_active: boolean;
   }): Promise<{ success: boolean; error?: string }> => {
@@ -334,22 +351,41 @@ export default function AdminQuestionnairePage() {
             </button>
           </div>
 
-          <div className="relative w-full sm:w-64">
-            <Search
-              size={14}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-            />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={
-                activeTab === "questions"
-                  ? "Search questions or options..."
-                  : "Search by Crew ID or name..."
-              }
-              className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[#e2ece5] bg-white text-xs focus:outline-hidden focus:ring-1 focus:ring-[#2e7d5b]"
-            />
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            {activeTab === "questions" && (
+              <select
+                value={moduleFilter}
+                onChange={(e) => setModuleFilter(e.target.value)}
+                className="px-3 py-1.5 rounded-lg border border-[#e2ece5] bg-white text-xs text-slate-700 font-medium focus:outline-hidden focus:ring-1 focus:ring-[#2e7d5b] cursor-pointer"
+                aria-label="Filter questions by module"
+              >
+                <option value="all">All Modules</option>
+                <option value="general">General (All)</option>
+                {MODULE_CATALOG.map((m) => (
+                  <option key={m.id} value={String(m.id)}>
+                    Module {m.id}: {m.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <div className="relative flex-1 sm:w-64 sm:flex-initial">
+              <Search
+                size={14}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  activeTab === "questions"
+                    ? "Search questions or options..."
+                    : "Search by Crew ID or name..."
+                }
+                className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[#e2ece5] bg-white text-xs focus:outline-hidden focus:ring-1 focus:ring-[#2e7d5b]"
+              />
+            </div>
           </div>
         </div>
 
@@ -391,9 +427,6 @@ export default function AdminQuestionnairePage() {
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                       <div className="space-y-2.5 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-mono text-[11px] font-bold">
-                            Q#{q.id}
-                          </span>
                           <span className="text-[11px] text-slate-400 font-mono">
                             #{idx + 1}
                           </span>

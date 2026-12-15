@@ -107,6 +107,7 @@ export interface DatabaseAdapter {
   getAllQuestions(options?: {
     activeOnly?: boolean;
     moduleId?: number | null;
+    language?: "en" | "hi";
   }): Promise<Question[]>;
   getQuestionById(id: number): Promise<Question | null>;
   createQuestion(data: CreateQuestionInput): Promise<Question>;
@@ -134,6 +135,7 @@ export interface RawQuestionRow {
   option_c: string;
   option_d: string;
   correct_option: string;
+  language?: string | null;
   module_id: number | null;
   is_active: boolean | number;
   created_at: string | Date;

@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { getQuestionById, getUserByEmail, getUserById } from "@/lib/db";
-import { normalizeOptionKey } from "@/lib/db/utils";
+import { normalizeOptionKey, normalizeQuestionLanguage } from "@/lib/db/utils";
 import type {
   CreateQuestionInput,
   Question,
+  QuestionLanguage,
   QuestionOptionKey,
   User,
 } from "@/types";
@@ -16,6 +17,7 @@ export interface FormattedQuestion {
   option_c: string;
   option_d: string;
   options: Array<{ key: QuestionOptionKey; text: string }>;
+  language: QuestionLanguage;
   module_id: number | null;
   is_active: boolean;
   created_at: string;
@@ -40,6 +42,7 @@ export function formatQuestionResponse(
       { key: "C", text: q.option_c },
       { key: "D", text: q.option_d },
     ],
+    language: q.language,
     module_id: q.module_id,
     is_active: q.is_active,
     created_at: q.created_at,
@@ -120,6 +123,12 @@ export function parseQuestionPayload(
   const rawActive = body.is_active ?? body.isActive;
   const isActive = rawActive !== undefined ? Boolean(rawActive) : undefined;
 
+  const rawLanguage = body.language ?? body.lang;
+  const language =
+    rawLanguage !== undefined
+      ? normalizeQuestionLanguage(rawLanguage)
+      : undefined;
+
   if (!isPartial) {
     if (typeof rawText !== "string" || !rawText.trim()) {
       return { error: "question_text is required" };
@@ -153,6 +162,7 @@ export function parseQuestionPayload(
         option_c: optionC.trim(),
         option_d: optionD.trim(),
         correct_option: correctOption,
+        language: language ?? "en",
         module_id: moduleId ?? null,
         is_active: isActive ?? true,
       },
@@ -194,6 +204,9 @@ export function parseQuestionPayload(
   }
   if (isActive !== undefined) {
     updates.is_active = isActive;
+  }
+  if (language !== undefined) {
+    updates.language = language;
   }
 
   return { data: updates };

@@ -28,8 +28,6 @@ export default function UserModal({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
-  const [division, setDivision] = useState("");
-  const [designation, setDesignation] = useState("");
   const [role, setRole] = useState<"admin" | "crew" | "user">("crew");
   const [status, setStatus] = useState(true);
   const [permissions, setPermissions] =
@@ -42,8 +40,6 @@ export default function UserModal({
       setEmail(userToEdit.email);
       setPassword("");
       setName(userToEdit.name || "");
-      setDivision(userToEdit.division || "");
-      setDesignation(userToEdit.designation || "");
       setRole(userToEdit.role || "crew");
       setStatus(userToEdit.status);
       setPermissions(resolveUserPermissions(userToEdit, true));
@@ -51,8 +47,6 @@ export default function UserModal({
       setEmail("");
       setPassword("");
       setName("");
-      setDivision("");
-      setDesignation("");
       setRole("crew");
       setStatus(true);
       setPermissions(DEFAULT_PERMISSIONS);
@@ -128,8 +122,8 @@ export default function UserModal({
       role: role === "admin" ? "admin" : "crew",
       status,
       name: role === "admin" ? null : name.trim() || null,
-      division: role === "admin" ? null : division || null,
-      designation: role === "admin" ? null : designation || null,
+      division: role === "admin" ? null : (userToEdit?.division ?? null),
+      designation: role === "admin" ? null : (userToEdit?.designation ?? null),
       ...(role === "admin" ? ALL_ENABLED_PERMISSIONS : permissions),
     };
 
@@ -217,48 +211,6 @@ export default function UserModal({
                   placeholder="e.g. Harpreet Singh"
                   className="w-full px-3 py-2 rounded-lg border border-[#e2ece5] text-xs focus:outline-hidden focus:ring-1 focus:ring-[#2e7d5b] focus:border-[#2e7d5b] transition-colors"
                 />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1 text-xs">
-                    Headquarters
-                  </label>
-                  <select
-                    value={division}
-                    onChange={(e) => setDivision(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[#e2ece5] text-xs bg-white focus:outline-hidden focus:ring-1 focus:ring-[#2e7d5b] focus:border-[#2e7d5b] transition-colors cursor-pointer"
-                  >
-                    <option value="">Select Headquarters...</option>
-                    <option value="Itarsi">Itarsi</option>
-                    <option value="Bhopal">Bhopal</option>
-                    <option value="Jabalpur">Jabalpur</option>
-                    <option value="Kota">Kota</option>
-                    <option value="Firozpur">Firozpur</option>
-                    <option value="Ludhiana">Ludhiana</option>
-                    <option value="Amritsar">Amritsar</option>
-                    <option value="Jalandhar">Jalandhar</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-slate-700 font-semibold mb-1 text-xs">
-                    Designation
-                  </label>
-                  <select
-                    value={designation}
-                    onChange={(e) => setDesignation(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-[#e2ece5] text-xs bg-white focus:outline-hidden focus:ring-1 focus:ring-[#2e7d5b] focus:border-[#2e7d5b] transition-colors cursor-pointer"
-                  >
-                    <option value="">Select Designation...</option>
-                    <option value="Loco Pilot (Goods)">Loco Pilot (Goods)</option>
-                    <option value="Loco Pilot (Passenger)">Loco Pilot (Passenger)</option>
-                    <option value="Loco Pilot (Mail/Express)">Loco Pilot (Mail/Express)</option>
-                    <option value="Loco Pilot (Shunting)">Loco Pilot (Shunting)</option>
-                    <option value="Assistant Loco Pilot">Assistant Loco Pilot</option>
-                    <option value="Senior Assistant Loco Pilot">Senior Assistant Loco Pilot</option>
-                    <option value="Chief Loco Inspector">Chief Loco Inspector</option>
-                  </select>
-                </div>
               </div>
             </>
           )}

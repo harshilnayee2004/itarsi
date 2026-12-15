@@ -1,10 +1,16 @@
 "use client";
 
-import { CheckCircle2, HelpCircle, Loader2, X } from "lucide-react";
+import {
+  CheckCircle2,
+  ClipboardPaste,
+  HelpCircle,
+  Loader2,
+  X,
+} from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
 import { MODULE_CATALOG } from "@/lib/constants";
-import type { Question, QuestionOptionKey } from "@/types";
+import type { Question, QuestionLanguage, QuestionOptionKey } from "@/types";
 
 interface QuestionModalProps {
   isOpen: boolean;
@@ -16,6 +22,7 @@ interface QuestionModalProps {
     option_c: string;
     option_d: string;
     correct_option: QuestionOptionKey;
+    language: QuestionLanguage;
     module_id: number | null;
     is_active: boolean;
   }) => Promise<{ success: boolean; error?: string }>;
@@ -73,6 +80,28 @@ export default function QuestionModal({
 
   if (!isOpen) return null;
 
+  const handlePaste = async (
+    onPasteText: (text: string) => void,
+  ): Promise<void> => {
+    setError(null);
+    try {
+      if (!navigator.clipboard?.readText) {
+        setError(
+          "Clipboard paste is not supported in this browser. Please paste with Ctrl+V.",
+        );
+        return;
+      }
+      const text = await navigator.clipboard.readText();
+      if (text) {
+        onPasteText(text);
+      }
+    } catch {
+      setError(
+        "Unable to read clipboard. Please allow clipboard access or paste with Ctrl+V.",
+      );
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -97,6 +126,7 @@ export default function QuestionModal({
       option_c: options.C.trim(),
       option_d: options.D.trim(),
       correct_option: correctOption,
+      language: questionToEdit?.language ?? "en",
       module_id: moduleId ? Number(moduleId) : null,
       is_active: isActive,
     });
@@ -150,15 +180,26 @@ export default function QuestionModal({
 
           {/* Question Text */}
           <div>
-            <label className="block text-slate-700 font-semibold mb-1">
-              Question Text <span className="text-rose-500">*</span>
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-slate-700 font-semibold">
+                Question Text <span className="text-rose-500">*</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => handlePaste((text) => setQuestionText(text))}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#e2ece5] bg-[#f8faf9] hover:bg-[#ecfdf5] hover:border-[#a7f3d0] text-[11px] font-medium text-slate-600 hover:text-[#246648] transition-colors"
+                title="Paste question text from clipboard"
+              >
+                <ClipboardPaste size={12} />
+                <span>Paste</span>
+              </button>
+            </div>
             <textarea
               rows={3}
               value={questionText}
-              onChange={(e) => setQuestionText(e.target.value)}
-              placeholder="e.g. Which switch is used to close the VCB (DJ) after Node 550 in WAP-7?"
-              className="w-full px-3 py-2 rounded-lg border border-[#e2ece5] text-xs focus:outline-hidden focus:ring-1 focus:ring-[#2e7d5b] focus:border-[#2e7d5b] resize-y"
+              disabled
+              placeholder="Click Paste to add question text..."
+              className="w-full px-3 py-2 rounded-lg border border-[#e2ece5] bg-slate-50/70 text-xs text-slate-900 leading-relaxed resize-y disabled:opacity-100 disabled:cursor-not-allowed"
             />
           </div>
 
@@ -202,15 +243,26 @@ export default function QuestionModal({
                     <input
                       type="text"
                       value={options[key]}
-                      onChange={(e) =>
-                        setOptions((prev) => ({
-                          ...prev,
-                          [key]: e.target.value,
-                        }))
-                      }
-                      placeholder={`Enter Option ${key}...`}
-                      className="flex-1 bg-transparent px-2 py-1 text-xs text-slate-900 focus:outline-hidden"
+                      disabled
+                      placeholder={`Click Paste to add Option ${key}...`}
+                      className="flex-1 bg-transparent px-2 py-1 text-xs text-slate-900 disabled:opacity-100 disabled:cursor-not-allowed"
                     />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handlePaste((text) =>
+                          setOptions((prev) => ({
+                            ...prev,
+                            [key]: text,
+                          })),
+                        )
+                      }
+                      className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded border border-[#e2ece5] bg-[#f8faf9] hover:bg-[#ecfdf5] hover:border-[#a7f3d0] text-[11px] font-medium text-slate-600 hover:text-[#246648] transition-colors"
+                      title={`Paste Option ${key} from clipboard`}
+                    >
+                      <ClipboardPaste size={12} />
+                      <span>Paste</span>
+                    </button>
                   </div>
                 );
               })}
