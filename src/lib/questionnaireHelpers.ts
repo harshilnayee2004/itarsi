@@ -19,6 +19,7 @@ export interface FormattedQuestion {
   options: Array<{ key: QuestionOptionKey; text: string }>;
   language: QuestionLanguage;
   module_id: number | null;
+  submodule_id: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -44,6 +45,7 @@ export function formatQuestionResponse(
     ],
     language: q.language,
     module_id: q.module_id,
+    submodule_id: q.submodule_id ?? null,
     is_active: q.is_active,
     created_at: q.created_at,
     updated_at: q.updated_at,
@@ -154,7 +156,13 @@ export function parseQuestionPayload(
       };
     }
 
-    return {
+      const rawSubmodule = body.submodule_id ?? body.submoduleId;
+      const submoduleVal =
+        typeof rawSubmodule === "string" && rawSubmodule.trim()
+          ? rawSubmodule.trim()
+          : null;
+
+      return {
       data: {
         question_text: rawText.trim(),
         option_a: optionA.trim(),
@@ -164,6 +172,7 @@ export function parseQuestionPayload(
         correct_option: correctOption,
         language: language ?? "en",
         module_id: moduleId ?? null,
+        submodule_id: submoduleVal,
         is_active: isActive ?? true,
       },
     };
@@ -207,6 +216,21 @@ export function parseQuestionPayload(
   }
   if (language !== undefined) {
     updates.language = language;
+  }
+
+  const rawSubmoduleId = body.submodule_id ?? body.submoduleId;
+  let submoduleId: string | null | undefined;
+  if (rawSubmoduleId !== undefined) {
+    if (rawSubmoduleId === null || rawSubmoduleId === "") {
+      submoduleId = null;
+    } else if (typeof rawSubmoduleId === "string") {
+      submoduleId = rawSubmoduleId.trim() || null;
+    } else {
+      return { error: "submodule_id must be a string or null" };
+    }
+  }
+  if (submoduleId !== undefined) {
+    updates.submodule_id = submoduleId;
   }
 
   return { data: updates };

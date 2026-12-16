@@ -145,7 +145,7 @@ export async function POST(request: Request) {
       body.assessment_result ||
       body.result ||
       body.summary?.result ||
-      (calculatedScore >= 60 ? "PASS" : "FAIL");
+      (calculatedScore > 60 ? "PASS" : "FAIL");
 
     const rawStatus = (body.attempt_status || body.status || "").trim();
     const isExplicitRunning =

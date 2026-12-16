@@ -19,6 +19,7 @@ export async function GET(request: Request) {
       searchParams.get("include_answer") === "true" ||
       searchParams.get("admin") === "true";
     const rawModuleId = searchParams.get("module_id");
+    const rawSubmoduleId = searchParams.get("submodule_id");
     const rawLanguage = searchParams.get("language");
 
     let moduleId: number | null | undefined;
@@ -45,9 +46,15 @@ export async function GET(request: Request) {
       language = normalized;
     }
 
+    const submoduleId =
+      rawSubmoduleId !== null && rawSubmoduleId.trim() !== ""
+        ? rawSubmoduleId.trim()
+        : undefined;
+
     const questions = await getAllQuestions({
       activeOnly: !includeInactive,
       moduleId,
+      submoduleId,
       language,
     });
 

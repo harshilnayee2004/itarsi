@@ -24,6 +24,7 @@ interface QuestionModalProps {
     correct_option: QuestionOptionKey;
     language: QuestionLanguage;
     module_id: number | null;
+    submodule_id: string | null;
     is_active: boolean;
   }) => Promise<{ success: boolean; error?: string }>;
   questionToEdit?: Question | null;
@@ -46,6 +47,7 @@ export default function QuestionModal({
   });
   const [correctOption, setCorrectOption] = useState<QuestionOptionKey>("A");
   const [moduleId, setModuleId] = useState<string>("");
+  const [submoduleId, setSubmoduleId] = useState<string>("");
   const [isActive, setIsActive] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -66,12 +68,14 @@ export default function QuestionModal({
           ? String(questionToEdit.module_id)
           : "",
       );
+      setSubmoduleId(questionToEdit.submodule_id || "");
       setIsActive(questionToEdit.is_active);
     } else {
       setQuestionText("");
       setOptions({ A: "", B: "", C: "", D: "" });
       setCorrectOption("A");
       setModuleId("");
+      setSubmoduleId("");
       setIsActive(true);
     }
     setError(null);
@@ -128,6 +132,7 @@ export default function QuestionModal({
       correct_option: correctOption,
       language: questionToEdit?.language ?? "en",
       module_id: moduleId ? Number(moduleId) : null,
+      submodule_id: moduleId && submoduleId ? submoduleId : null,
       is_active: isActive,
     });
     setSaving(false);
@@ -273,7 +278,7 @@ export default function QuestionModal({
             </p>
           </div>
 
-          {/* Optional Module & Status */}
+          {/* Optional Module, Submodule & Status */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
             <div>
               <label className="block text-slate-700 font-semibold mb-1">
@@ -281,7 +286,10 @@ export default function QuestionModal({
               </label>
               <select
                 value={moduleId}
-                onChange={(e) => setModuleId(e.target.value)}
+                onChange={(e) => {
+                  setModuleId(e.target.value);
+                  setSubmoduleId("");
+                }}
                 className="w-full px-3 py-2 rounded-lg border border-[#e2ece5] text-xs bg-white focus:outline-hidden focus:ring-1 focus:ring-[#2e7d5b] focus:border-[#2e7d5b]"
               >
                 <option value="">General / All Modules</option>
@@ -292,6 +300,33 @@ export default function QuestionModal({
                 ))}
               </select>
             </div>
+
+            {(() => {
+              const selectedModule = MODULE_CATALOG.find(
+                (m) => String(m.id) === moduleId,
+              );
+              const availableSubmodules = selectedModule?.submodules ?? [];
+              if (availableSubmodules.length === 0) return null;
+              return (
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">
+                    Submodule Tag (Optional)
+                  </label>
+                  <select
+                    value={submoduleId}
+                    onChange={(e) => setSubmoduleId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-[#e2ece5] text-xs bg-white focus:outline-hidden focus:ring-1 focus:ring-[#2e7d5b] focus:border-[#2e7d5b]"
+                  >
+                    <option value="">All Submodules</option>
+                    {availableSubmodules.map((sub) => (
+                      <option key={sub.id} value={sub.id}>
+                        {sub.id}: {sub.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            })()}
 
             <div className="flex flex-col justify-end">
               <label className="flex items-center justify-between px-3 py-2 rounded-lg border border-[#e2ece5] bg-[#f8faf9] cursor-pointer">

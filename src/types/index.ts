@@ -295,6 +295,7 @@ export interface Question {
   correct_option: QuestionOptionKey;
   language: QuestionLanguage;
   module_id: number | null;
+  submodule_id?: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -309,6 +310,7 @@ export interface CreateQuestionInput {
   correct_option: QuestionOptionKey;
   language?: QuestionLanguage;
   module_id?: number | null;
+  submodule_id?: string | null;
   is_active?: boolean;
 }
 

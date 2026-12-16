@@ -181,6 +181,7 @@ export async function verifyAndConsumeResetToken(
 export async function getAllQuestions(options?: {
   activeOnly?: boolean;
   moduleId?: number | null;
+  submoduleId?: string | null;
   language?: "en" | "hi";
 }): Promise<Question[]> {
   const adapter = getAdapter();

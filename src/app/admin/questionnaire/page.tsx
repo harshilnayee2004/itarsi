@@ -27,6 +27,10 @@ type TabType = "questions" | "results";
 
 const OPTION_KEYS: QuestionOptionKey[] = ["A", "B", "C", "D"];
 
+const SUBMODULE_ID_TO_NAME: Record<string, string> = Object.fromEntries(
+  MODULE_CATALOG.flatMap((m) => m.submodules.map((s) => [s.id, s.name])),
+);
+
 function formatDateTime(dateStr?: string | null): string {
   if (!dateStr) return "-";
   try {
@@ -52,6 +56,7 @@ export default function AdminQuestionnairePage() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [moduleFilter, setModuleFilter] = useState<string>("all");
+  const [submoduleFilter, setSubmoduleFilter] = useState<string>("all");
 
   // Question modal state
   const [isQuestionModalOpen, setIsQuestionModalOpen] = useState(false);
@@ -122,6 +127,15 @@ export default function AdminQuestionnairePage() {
       ) {
         return false;
       }
+      if (submoduleFilter !== "all") {
+        if (submoduleFilter === "none" && item.submodule_id) return false;
+        if (
+          submoduleFilter !== "none" &&
+          item.submodule_id !== submoduleFilter
+        ) {
+          return false;
+        }
+      }
       if (!q) return true;
       return (
         item.question_text.toLowerCase().includes(q) ||
@@ -132,7 +146,7 @@ export default function AdminQuestionnairePage() {
         String(item.id).includes(q)
       );
     });
-  }, [questions, searchQuery, moduleFilter]);
+  }, [questions, searchQuery, moduleFilter, submoduleFilter]);
 
   const filteredResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -164,6 +178,7 @@ export default function AdminQuestionnairePage() {
     correct_option: QuestionOptionKey;
     language: "en" | "hi";
     module_id: number | null;
+    submodule_id: string | null;
     is_active: boolean;
   }): Promise<{ success: boolean; error?: string }> => {
     try {
@@ -353,20 +368,49 @@ export default function AdminQuestionnairePage() {
 
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             {activeTab === "questions" && (
-              <select
-                value={moduleFilter}
-                onChange={(e) => setModuleFilter(e.target.value)}
-                className="px-3 py-1.5 rounded-lg border border-[#e2ece5] bg-white text-xs text-slate-700 font-medium focus:outline-hidden focus:ring-1 focus:ring-[#2e7d5b] cursor-pointer"
-                aria-label="Filter questions by module"
-              >
-                <option value="all">All Modules</option>
-                <option value="general">General (All)</option>
-                {MODULE_CATALOG.map((m) => (
-                  <option key={m.id} value={String(m.id)}>
-                    Module {m.id}: {m.name}
-                  </option>
-                ))}
-              </select>
+              <>
+                <select
+                  value={moduleFilter}
+                  onChange={(e) => {
+                    setModuleFilter(e.target.value);
+                    setSubmoduleFilter("all");
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-[#e2ece5] bg-white text-xs text-slate-700 font-medium focus:outline-hidden focus:ring-1 focus:ring-[#2e7d5b] cursor-pointer"
+                  aria-label="Filter questions by module"
+                >
+                  <option value="all">All Modules</option>
+                  <option value="general">General (All)</option>
+                  {MODULE_CATALOG.map((m) => (
+                    <option key={m.id} value={String(m.id)}>
+                      Module {m.id}: {m.name}
+                    </option>
+                  ))}
+                </select>
+                {(() => {
+                  const selectedMod = MODULE_CATALOG.find(
+                    (m) => String(m.id) === moduleFilter,
+                  );
+                  if (!selectedMod || selectedMod.submodules.length === 0) {
+                    return null;
+                  }
+                  return (
+                    <select
+                      value={submoduleFilter}
+                      onChange={(e) => setSubmoduleFilter(e.target.value)}
+                      className="px-3 py-1.5 rounded-lg border border-[#e2ece5] bg-white text-xs text-slate-700 font-medium focus:outline-hidden focus:ring-1 focus:ring-[#2e7d5b] cursor-pointer"
+                      aria-label="Filter questions by submodule"
+                    >
+                      <option value="all">All Submodules</option>
+                      <option value="none">Module-wide</option>
+                      {selectedMod.submodules.map((sub) => (
+                        <option key={sub.id} value={sub.id}>
+                          {sub.id}: {sub.name}
+                        </option>
+                      ))}
+                    </select>
+                  );
+                })()}
+              </>
             )}
 
             <div className="relative flex-1 sm:w-64 sm:flex-initial">
@@ -438,6 +482,12 @@ export default function AdminQuestionnairePage() {
                           ) : (
                             <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-medium">
                               General (All)
+                            </span>
+                          )}
+                          {q.submodule_id && (
+                            <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-medium">
+                              {SUBMODULE_ID_TO_NAME[q.submodule_id] ||
+                                q.submodule_id}
                             </span>
                           )}
                           <button

@@ -125,7 +125,7 @@ export default function AdminAttemptsPage() {
 
   const getScorePill = (score: number) => {
     const isHigh = score >= 80;
-    const isMid = score >= 60 && score < 80;
+    const isMid = score > 60 && score < 80;
     return (
       <div className="flex items-center gap-1 font-mono text-xs">
         <span
@@ -285,7 +285,13 @@ export default function AdminAttemptsPage() {
                       </td>
                       <td>
                         {getResultBadge(
-                          attempt.assessment_result || attempt.result,
+                          attempt.attempt_status?.toLowerCase() === "running"
+                            ? "RUNNING"
+                            : typeof attempt.score === "number"
+                              ? attempt.score > 60
+                                ? "PASS"
+                                : "FAIL"
+                              : attempt.assessment_result || attempt.result,
                         )}
                       </td>
                       <td>{getScorePill(attempt.score ?? 0)}</td>

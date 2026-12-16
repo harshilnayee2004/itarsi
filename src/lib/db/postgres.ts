@@ -127,6 +127,7 @@ export class PostgresAdapter implements DatabaseAdapter {
           correct_option VARCHAR(10) NOT NULL,
           language VARCHAR(10) NOT NULL DEFAULT 'en',
           module_id INTEGER DEFAULT NULL,
+          submodule_id VARCHAR(32) DEFAULT NULL,
           is_active BOOLEAN NOT NULL DEFAULT TRUE,
           created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
           updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
@@ -173,8 +174,9 @@ export class PostgresAdapter implements DatabaseAdapter {
         ALTER TABLE users ADD COLUMN IF NOT EXISTS machine_room_1_allowed BOOLEAN NOT NULL DEFAULT TRUE;
         ALTER TABLE users ADD COLUMN IF NOT EXISTS machine_room_2_allowed BOOLEAN NOT NULL DEFAULT TRUE;
 
-        -- Ensure questions table has language column
+        -- Ensure questions table has language and submodule_id columns
         ALTER TABLE questions ADD COLUMN IF NOT EXISTS language VARCHAR(10) NOT NULL DEFAULT 'en';
+        ALTER TABLE questions ADD COLUMN IF NOT EXISTS submodule_id VARCHAR(32) DEFAULT NULL;
 
         -- Ensure questionnaire_results has attempt_id and idempotency_key
         ALTER TABLE questionnaire_results ADD COLUMN IF NOT EXISTS attempt_id INTEGER DEFAULT NULL;
@@ -842,6 +844,7 @@ export class PostgresAdapter implements DatabaseAdapter {
   public async getAllQuestions(options?: {
     activeOnly?: boolean;
     moduleId?: number | null;
+    submoduleId?: string | null;
     language?: "en" | "hi";
   }): Promise<Question[]> {
     await this.init();
@@ -854,6 +857,12 @@ export class PostgresAdapter implements DatabaseAdapter {
     if (options?.moduleId !== undefined && options?.moduleId !== null) {
       params.push(options.moduleId);
       conditions.push(`(module_id = $${params.length} OR module_id IS NULL)`);
+    }
+    if (options?.submoduleId !== undefined && options?.submoduleId !== null) {
+      params.push(options.submoduleId);
+      conditions.push(
+        `(submodule_id = $${params.length} OR submodule_id IS NULL)`,
+      );
     }
     if (options?.language) {
       params.push(options.language);
@@ -885,8 +894,8 @@ export class PostgresAdapter implements DatabaseAdapter {
       `
       INSERT INTO questions (
         question_text, option_a, option_b, option_c, option_d,
-        correct_option, language, module_id, is_active, created_at, updated_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())
+        correct_option, language, module_id, submodule_id, is_active, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
       RETURNING *
       `,
       [
@@ -898,6 +907,7 @@ export class PostgresAdapter implements DatabaseAdapter {
         data.correct_option,
         data.language === "hi" ? "hi" : "en",
         data.module_id ?? null,
+        data.submodule_id ?? null,
         data.is_active !== false,
       ],
     );
@@ -923,9 +933,10 @@ export class PostgresAdapter implements DatabaseAdapter {
         correct_option = $6,
         language = $7,
         module_id = $8,
-        is_active = $9,
+        submodule_id = $9,
+        is_active = $10,
         updated_at = NOW()
-      WHERE id = $10
+      WHERE id = $11
       RETURNING *
       `,
       [
@@ -937,6 +948,9 @@ export class PostgresAdapter implements DatabaseAdapter {
         updates.correct_option ?? current.correct_option,
         updates.language ?? current.language,
         updates.module_id !== undefined ? updates.module_id : current.module_id,
+        updates.submodule_id !== undefined
+          ? updates.submodule_id
+          : (current.submodule_id ?? null),
         updates.is_active !== undefined ? updates.is_active : current.is_active,
         id,
       ],

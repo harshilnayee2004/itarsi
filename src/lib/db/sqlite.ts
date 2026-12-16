@@ -115,6 +115,7 @@ export class SqliteAdapter implements DatabaseAdapter {
         correct_option TEXT NOT NULL,
         language TEXT NOT NULL DEFAULT 'en',
         module_id INTEGER DEFAULT NULL,
+        submodule_id TEXT DEFAULT NULL,
         is_active BOOLEAN NOT NULL DEFAULT 1,
         created_at DATETIME DEFAULT (datetime('now')),
         updated_at DATETIME DEFAULT (datetime('now'))
@@ -187,6 +188,15 @@ export class SqliteAdapter implements DatabaseAdapter {
       try {
         this.db.exec(
           "ALTER TABLE questions ADD COLUMN language TEXT NOT NULL DEFAULT 'en'",
+        );
+      } catch {
+        // Column may already exist
+      }
+    }
+    if (!questionCols.has("submodule_id")) {
+      try {
+        this.db.exec(
+          "ALTER TABLE questions ADD COLUMN submodule_id TEXT DEFAULT NULL",
         );
       } catch {
         // Column may already exist
@@ -920,6 +930,7 @@ export class SqliteAdapter implements DatabaseAdapter {
   public async getAllQuestions(options?: {
     activeOnly?: boolean;
     moduleId?: number | null;
+    submoduleId?: string | null;
     language?: "en" | "hi";
   }): Promise<Question[]> {
     const db = this.getDb();
@@ -932,6 +943,10 @@ export class SqliteAdapter implements DatabaseAdapter {
     if (options?.moduleId !== undefined && options?.moduleId !== null) {
       conditions.push("(module_id = ? OR module_id IS NULL)");
       params.push(options.moduleId);
+    }
+    if (options?.submoduleId !== undefined && options?.submoduleId !== null) {
+      conditions.push("(submodule_id = ? OR submodule_id IS NULL)");
+      params.push(options.submoduleId);
     }
     if (options?.language) {
       conditions.push("language = ?");
@@ -960,10 +975,10 @@ export class SqliteAdapter implements DatabaseAdapter {
     const stmt = db.prepare(`
       INSERT INTO questions (
         question_text, option_a, option_b, option_c, option_d,
-        correct_option, language, module_id, is_active, created_at, updated_at
+        correct_option, language, module_id, submodule_id, is_active, created_at, updated_at
       ) VALUES (
         @question_text, @option_a, @option_b, @option_c, @option_d,
-        @correct_option, @language, @module_id, @is_active, @created_at, @updated_at
+        @correct_option, @language, @module_id, @submodule_id, @is_active, @created_at, @updated_at
       )
     `);
     const info = stmt.run({
@@ -975,6 +990,7 @@ export class SqliteAdapter implements DatabaseAdapter {
       correct_option: data.correct_option,
       language: data.language === "hi" ? "hi" : "en",
       module_id: data.module_id ?? null,
+      submodule_id: data.submodule_id ?? null,
       is_active: data.is_active === false ? 0 : 1,
       created_at: nowIso,
       updated_at: nowIso,
@@ -1003,6 +1019,7 @@ export class SqliteAdapter implements DatabaseAdapter {
         correct_option = @correct_option,
         language = @language,
         module_id = @module_id,
+        submodule_id = @submodule_id,
         is_active = @is_active,
         updated_at = @updated_at
       WHERE id = @id
@@ -1017,6 +1034,10 @@ export class SqliteAdapter implements DatabaseAdapter {
       language: updates.language ?? current.language,
       module_id:
         updates.module_id !== undefined ? updates.module_id : current.module_id,
+      submodule_id:
+        updates.submodule_id !== undefined
+          ? updates.submodule_id
+          : (current.submodule_id ?? null),
       is_active:
         updates.is_active !== undefined
           ? updates.is_active

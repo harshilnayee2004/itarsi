@@ -399,6 +399,7 @@ export function mapQuestionRow(row: RawQuestionRow): Question {
       row.module_id !== null && row.module_id !== undefined
         ? Number(row.module_id)
         : null,
+    submodule_id: row.submodule_id ? String(row.submodule_id) : null,
     is_active: Boolean(row.is_active),
     created_at:
       formatToIsoString(row.created_at) || new Date().toISOString(),
