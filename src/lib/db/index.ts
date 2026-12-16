@@ -220,6 +220,20 @@ export async function getAllQuestionnaireResults(filters?: {
   return adapter.getAllQuestionnaireResults(filters);
 }
 
+export async function getQuestionnaireResultByIdempotencyKey(
+  key: string,
+): Promise<QuestionnaireResult | null> {
+  const adapter = getAdapter();
+  return adapter.getQuestionnaireResultByIdempotencyKey(key);
+}
+
+export async function getQuestionnaireResultByAttemptId(
+  attemptId: number,
+): Promise<QuestionnaireResult | null> {
+  const adapter = getAdapter();
+  return adapter.getQuestionnaireResultByAttemptId(attemptId);
+}
+
 export async function createQuestionnaireResult(
   data: CreateQuestionnaireResultInput,
 ): Promise<QuestionnaireResult> {

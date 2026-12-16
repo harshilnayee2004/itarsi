@@ -120,6 +120,12 @@ export interface DatabaseAdapter {
     userId?: number;
     moduleId?: number | null;
   }): Promise<QuestionnaireResult[]>;
+  getQuestionnaireResultByIdempotencyKey(
+    key: string,
+  ): Promise<QuestionnaireResult | null>;
+  getQuestionnaireResultByAttemptId(
+    attemptId: number,
+  ): Promise<QuestionnaireResult | null>;
   createQuestionnaireResult(
     data: CreateQuestionnaireResultInput,
   ): Promise<QuestionnaireResult>;
@@ -148,6 +154,8 @@ export interface RawQuestionnaireResultRow {
   user_email?: string | null;
   user_name?: string | null;
   module_id: number | null;
+  attempt_id?: number | null;
+  idempotency_key?: string | null;
   correct_answers: number;
   total_questions: number;
   score_percentage: number;

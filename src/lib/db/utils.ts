@@ -432,6 +432,11 @@ export function mapQuestionnaireResultRow(
       row.module_id !== null && row.module_id !== undefined
         ? Number(row.module_id)
         : null,
+    attempt_id:
+      row.attempt_id !== null && row.attempt_id !== undefined
+        ? Number(row.attempt_id)
+        : null,
+    idempotency_key: row.idempotency_key || null,
     correct_answers: Number(row.correct_answers),
     total_questions: Number(row.total_questions),
     score_percentage: Number(row.score_percentage),

@@ -124,6 +124,8 @@ export class SqliteAdapter implements DatabaseAdapter {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER NOT NULL,
         module_id INTEGER DEFAULT NULL,
+        attempt_id INTEGER DEFAULT NULL,
+        idempotency_key TEXT DEFAULT NULL,
         correct_answers INTEGER NOT NULL,
         total_questions INTEGER NOT NULL,
         score_percentage REAL NOT NULL,
@@ -189,6 +191,40 @@ export class SqliteAdapter implements DatabaseAdapter {
       } catch {
         // Column may already exist
       }
+    }
+
+    // Ensure questionnaire_results table has attempt_id and idempotency_key columns
+    const resultColRows = this.db
+      .prepare("PRAGMA table_info(questionnaire_results)")
+      .all() as Array<{ name: string }>;
+    const resultCols = new Set(resultColRows.map((c) => c.name));
+    if (!resultCols.has("attempt_id")) {
+      try {
+        this.db.exec(
+          "ALTER TABLE questionnaire_results ADD COLUMN attempt_id INTEGER DEFAULT NULL",
+        );
+      } catch {
+        // Column may already exist
+      }
+    }
+    if (!resultCols.has("idempotency_key")) {
+      try {
+        this.db.exec(
+          "ALTER TABLE questionnaire_results ADD COLUMN idempotency_key TEXT DEFAULT NULL",
+        );
+      } catch {
+        // Column may already exist
+      }
+    }
+    try {
+      this.db.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_questionnaire_results_idempotency ON questionnaire_results(idempotency_key) WHERE idempotency_key IS NOT NULL",
+      );
+      this.db.exec(
+        "CREATE INDEX IF NOT EXISTS idx_questionnaire_results_attempt_id ON questionnaire_results(attempt_id)",
+      );
+    } catch {
+      // Index may already exist
     }
 
     // Seed if empty
@@ -1033,6 +1069,39 @@ export class SqliteAdapter implements DatabaseAdapter {
     return rows.map(mapQuestionnaireResultRow);
   }
 
+  public async getQuestionnaireResultByIdempotencyKey(
+    key: string,
+  ): Promise<QuestionnaireResult | null> {
+    const db = this.getDb();
+    const row = db
+      .prepare(`
+        SELECT r.*, u.email as user_email, u.name as user_name
+        FROM questionnaire_results r
+        LEFT JOIN users u ON r.user_id = u.id
+        WHERE r.idempotency_key = ?
+        LIMIT 1
+      `)
+      .get(key) as RawQuestionnaireResultRow | undefined;
+    return row ? mapQuestionnaireResultRow(row) : null;
+  }
+
+  public async getQuestionnaireResultByAttemptId(
+    attemptId: number,
+  ): Promise<QuestionnaireResult | null> {
+    const db = this.getDb();
+    const row = db
+      .prepare(`
+        SELECT r.*, u.email as user_email, u.name as user_name
+        FROM questionnaire_results r
+        LEFT JOIN users u ON r.user_id = u.id
+        WHERE r.attempt_id = ?
+        ORDER BY r.id DESC
+        LIMIT 1
+      `)
+      .get(attemptId) as RawQuestionnaireResultRow | undefined;
+    return row ? mapQuestionnaireResultRow(row) : null;
+  }
+
   public async createQuestionnaireResult(
     data: CreateQuestionnaireResultInput,
   ): Promise<QuestionnaireResult> {
@@ -1044,37 +1113,51 @@ export class SqliteAdapter implements DatabaseAdapter {
         ? Math.round((data.correct_answers / data.total_questions) * 1000) / 10
         : 0);
 
-    const info = db
-      .prepare(`
-        INSERT INTO questionnaire_results (
-          user_id, module_id, correct_answers, total_questions,
-          score_percentage, answers, submitted_at
-        ) VALUES (
-          @user_id, @module_id, @correct_answers, @total_questions,
-          @score_percentage, @answers, @submitted_at
-        )
-      `)
-      .run({
-        user_id: data.user_id,
-        module_id: data.module_id ?? null,
-        correct_answers: data.correct_answers,
-        total_questions: data.total_questions,
-        score_percentage: percentage,
-        answers: JSON.stringify(data.answers || []),
-        submitted_at: submittedAt,
-      });
+    try {
+      const info = db
+        .prepare(`
+          INSERT INTO questionnaire_results (
+            user_id, module_id, attempt_id, idempotency_key,
+            correct_answers, total_questions, score_percentage, answers, submitted_at
+          ) VALUES (
+            @user_id, @module_id, @attempt_id, @idempotency_key,
+            @correct_answers, @total_questions, @score_percentage, @answers, @submitted_at
+          )
+        `)
+        .run({
+          user_id: data.user_id,
+          module_id: data.module_id ?? null,
+          attempt_id: data.attempt_id ?? null,
+          idempotency_key: data.idempotency_key ?? null,
+          correct_answers: data.correct_answers,
+          total_questions: data.total_questions,
+          score_percentage: percentage,
+          answers: JSON.stringify(data.answers || []),
+          submitted_at: submittedAt,
+        });
 
-    const row = db
-      .prepare(`
-        SELECT r.*, u.email as user_email, u.name as user_name
-        FROM questionnaire_results r
-        LEFT JOIN users u ON r.user_id = u.id
-        WHERE r.id = ?
-      `)
-      .get(Number(info.lastInsertRowid)) as RawQuestionnaireResultRow | undefined;
+      const row = db
+        .prepare(`
+          SELECT r.*, u.email as user_email, u.name as user_name
+          FROM questionnaire_results r
+          LEFT JOIN users u ON r.user_id = u.id
+          WHERE r.id = ?
+        `)
+        .get(Number(info.lastInsertRowid)) as
+        | RawQuestionnaireResultRow
+        | undefined;
 
-    if (!row) throw new Error("Failed to store questionnaire result");
-    return mapQuestionnaireResultRow(row);
+      if (!row) throw new Error("Failed to store questionnaire result");
+      return mapQuestionnaireResultRow(row);
+    } catch (err: any) {
+      if (data.idempotency_key) {
+        const existing = await this.getQuestionnaireResultByIdempotencyKey(
+          data.idempotency_key,
+        );
+        if (existing) return existing;
+      }
+      throw err;
+    }
   }
 
   public async deleteQuestionnaireResult(id: number): Promise<boolean> {

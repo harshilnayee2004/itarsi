@@ -136,6 +136,8 @@ export class PostgresAdapter implements DatabaseAdapter {
           id SERIAL PRIMARY KEY,
           user_id INTEGER NOT NULL,
           module_id INTEGER DEFAULT NULL,
+          attempt_id INTEGER DEFAULT NULL,
+          idempotency_key VARCHAR(255) DEFAULT NULL,
           correct_answers INTEGER NOT NULL,
           total_questions INTEGER NOT NULL,
           score_percentage DOUBLE PRECISION NOT NULL,
@@ -173,6 +175,12 @@ export class PostgresAdapter implements DatabaseAdapter {
 
         -- Ensure questions table has language column
         ALTER TABLE questions ADD COLUMN IF NOT EXISTS language VARCHAR(10) NOT NULL DEFAULT 'en';
+
+        -- Ensure questionnaire_results has attempt_id and idempotency_key
+        ALTER TABLE questionnaire_results ADD COLUMN IF NOT EXISTS attempt_id INTEGER DEFAULT NULL;
+        ALTER TABLE questionnaire_results ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(255) DEFAULT NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_questionnaire_results_idempotency ON questionnaire_results(idempotency_key) WHERE idempotency_key IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_questionnaire_results_attempt_id ON questionnaire_results(attempt_id);
       `);
 
       // Check if users table is empty and seed if needed
@@ -980,6 +988,45 @@ export class PostgresAdapter implements DatabaseAdapter {
     );
   }
 
+  public async getQuestionnaireResultByIdempotencyKey(
+    key: string,
+  ): Promise<QuestionnaireResult | null> {
+    await this.init();
+    const res = await this.pool.query(
+      `
+      SELECT r.*, u.email as user_email, u.name as user_name
+      FROM questionnaire_results r
+      LEFT JOIN users u ON r.user_id = u.id
+      WHERE r.idempotency_key = $1
+      LIMIT 1
+      `,
+      [key],
+    );
+    return res.rows[0]
+      ? mapQuestionnaireResultRow(res.rows[0] as RawQuestionnaireResultRow)
+      : null;
+  }
+
+  public async getQuestionnaireResultByAttemptId(
+    attemptId: number,
+  ): Promise<QuestionnaireResult | null> {
+    await this.init();
+    const res = await this.pool.query(
+      `
+      SELECT r.*, u.email as user_email, u.name as user_name
+      FROM questionnaire_results r
+      LEFT JOIN users u ON r.user_id = u.id
+      WHERE r.attempt_id = $1
+      ORDER BY r.id DESC
+      LIMIT 1
+      `,
+      [attemptId],
+    );
+    return res.rows[0]
+      ? mapQuestionnaireResultRow(res.rows[0] as RawQuestionnaireResultRow)
+      : null;
+  }
+
   public async createQuestionnaireResult(
     data: CreateQuestionnaireResultInput,
   ): Promise<QuestionnaireResult> {
@@ -993,38 +1040,50 @@ export class PostgresAdapter implements DatabaseAdapter {
         ? Math.round((data.correct_answers / data.total_questions) * 1000) / 10
         : 0);
 
-    const insertRes = await this.pool.query(
-      `
-      INSERT INTO questionnaire_results (
-        user_id, module_id, correct_answers, total_questions,
-        score_percentage, answers, submitted_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-      RETURNING id
-      `,
-      [
-        data.user_id,
-        data.module_id ?? null,
-        data.correct_answers,
-        data.total_questions,
-        percentage,
-        JSON.stringify(data.answers || []),
-        submittedAt,
-      ],
-    );
+    try {
+      const insertRes = await this.pool.query(
+        `
+        INSERT INTO questionnaire_results (
+          user_id, module_id, attempt_id, idempotency_key,
+          correct_answers, total_questions, score_percentage, answers, submitted_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        RETURNING id
+        `,
+        [
+          data.user_id,
+          data.module_id ?? null,
+          data.attempt_id ?? null,
+          data.idempotency_key ?? null,
+          data.correct_answers,
+          data.total_questions,
+          percentage,
+          JSON.stringify(data.answers || []),
+          submittedAt,
+        ],
+      );
 
-    const newId = insertRes.rows[0].id;
-    const res = await this.pool.query(
-      `
-      SELECT r.*, u.email as user_email, u.name as user_name
-      FROM questionnaire_results r
-      LEFT JOIN users u ON r.user_id = u.id
-      WHERE r.id = $1
-      `,
-      [newId],
-    );
-    return mapQuestionnaireResultRow(
-      res.rows[0] as RawQuestionnaireResultRow,
-    );
+      const newId = insertRes.rows[0].id;
+      const res = await this.pool.query(
+        `
+        SELECT r.*, u.email as user_email, u.name as user_name
+        FROM questionnaire_results r
+        LEFT JOIN users u ON r.user_id = u.id
+        WHERE r.id = $1
+        `,
+        [newId],
+      );
+      return mapQuestionnaireResultRow(
+        res.rows[0] as RawQuestionnaireResultRow,
+      );
+    } catch (err: any) {
+      if (err?.code === "23505" && data.idempotency_key) {
+        const existing = await this.getQuestionnaireResultByIdempotencyKey(
+          data.idempotency_key,
+        );
+        if (existing) return existing;
+      }
+      throw err;
+    }
   }
 
   public async deleteQuestionnaireResult(id: number): Promise<boolean> {

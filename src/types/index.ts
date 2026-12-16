@@ -325,6 +325,8 @@ export interface QuestionnaireResult {
   user_email: string;
   user_name?: string | null;
   module_id: number | null;
+  attempt_id?: number | null;
+  idempotency_key?: string | null;
   correct_answers: number;
   total_questions: number;
   score_percentage: number;
@@ -335,6 +337,8 @@ export interface QuestionnaireResult {
 export interface CreateQuestionnaireResultInput {
   user_id: number;
   module_id?: number | null;
+  attempt_id?: number | null;
+  idempotency_key?: string | null;
   correct_answers: number;
   total_questions: number;
   score_percentage?: number;
