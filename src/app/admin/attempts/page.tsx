@@ -247,8 +247,6 @@ export default function AdminAttemptsPage() {
                   <th>Status</th>
                   <th>Result</th>
                   <th>Score</th>
-                  <th>Reaction</th>
-                  <th>Mistakes</th>
                   <th>Date & Time</th>
                   <th className="text-right">Actions</th>
                 </tr>
@@ -257,7 +255,7 @@ export default function AdminAttemptsPage() {
                 {paginatedAttempts.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={10}
+                      colSpan={8}
                       className="text-center py-8 text-xs text-slate-400"
                     >
                       No attempts recorded.
@@ -291,20 +289,6 @@ export default function AdminAttemptsPage() {
                         )}
                       </td>
                       <td>{getScorePill(attempt.score ?? 0)}</td>
-                      <td>
-                        <span className="font-mono text-xs text-slate-700 font-medium">
-                          {(() => {
-                            const rTime =
-                              attempt.performance?.reaction_time_seconds ??
-                              attempt.performance?.reaction_time_sec ??
-                              (attempt.signal_records && Array.isArray(attempt.signal_records)
-                                ? attempt.signal_records.find((r: any) => typeof r.reaction_time_seconds === "number" && r.reaction_time_seconds > 0)?.reaction_time_seconds
-                                : undefined);
-                            return rTime !== undefined ? `${rTime.toFixed(2)}s` : "-";
-                          })()}
-                        </span>
-                      </td>
-                      <td>{getMistakesSummary(attempt.mistakes)}</td>
                       <td
                         className="text-xs text-slate-500"
                         suppressHydrationWarning
