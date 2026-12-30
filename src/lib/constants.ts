@@ -113,6 +113,189 @@ export function getModuleTotalObjects(moduleId: number): number | null {
   return typeof mod?.total_objects === "number" ? mod.total_objects : null;
 }
 
+export interface CanonicalSubmoduleDef {
+  module_id: number;
+  main_module: string;
+  submodule_id: string;
+  display_name: string;
+  aliases: string[];
+}
+
+export const CANONICAL_SUBMODULES: CanonicalSubmoduleDef[] = [
+  {
+    module_id: 1,
+    main_module: "Interior",
+    submodule_id: "Interior",
+    display_name: "Interior",
+    aliases: ["interior", "interior_module", "cab_familiarization", "1-1"],
+  },
+  {
+    module_id: 2,
+    main_module: "Exterior",
+    submodule_id: "Exterior_Top",
+    display_name: "Exterior Top",
+    aliases: ["exterior_top", "exterior top", "top_view", "top view", "exterior_top_view", "2-1"],
+  },
+  {
+    module_id: 2,
+    main_module: "Exterior",
+    submodule_id: "Exterior_Right",
+    display_name: "Exterior Right",
+    aliases: ["exterior_right", "exterior right", "right_view", "right view", "exterior_right_view", "2-2"],
+  },
+  {
+    module_id: 2,
+    main_module: "Exterior",
+    submodule_id: "Exterior_Front",
+    display_name: "Exterior Front",
+    aliases: ["exterior_front", "exterior front", "front_view", "front view", "exterior_front_view", "2-3"],
+  },
+  {
+    module_id: 2,
+    main_module: "Exterior",
+    submodule_id: "Exterior_Under_Frame",
+    display_name: "Exterior Under Frame",
+    aliases: [
+      "exterior_under_frame",
+      "exterior under frame",
+      "exterior under frame (bottom view)",
+      "under_frame",
+      "under frame",
+      "under frame (bottom view)",
+      "bottom_view",
+      "bottom view",
+      "exterior_under_frame_view",
+      "2-4",
+    ],
+  },
+  {
+    module_id: 3,
+    main_module: "Starting Procedure",
+    submodule_id: "Starting_Procedure",
+    display_name: "Starting Procedure",
+    aliases: ["starting_procedure", "starting procedure", "starting_procedure_mode", "3-1"],
+  },
+  {
+    module_id: 4,
+    main_module: "Node Information",
+    submodule_id: "Node_Information",
+    display_name: "Node Information",
+    aliases: ["node_information", "node information", "node_animation_mode", "4-1"],
+  },
+  {
+    module_id: 5,
+    main_module: "Machine Room",
+    submodule_id: "Machine_Room_1",
+    display_name: "Machine Room 1",
+    aliases: ["machine_room_1", "machine room 1", "mr1", "5-1"],
+  },
+  {
+    module_id: 5,
+    main_module: "Machine Room",
+    submodule_id: "Machine_Room_2",
+    display_name: "Machine Room 2",
+    aliases: ["machine_room_2", "machine room 2", "mr2", "5-2"],
+  },
+];
+
+export const MAIN_MODULE_NAMES: Record<number, string> = {
+  1: "Interior",
+  2: "Exterior",
+  3: "Starting Procedure",
+  4: "Node Information",
+  5: "Machine Room",
+};
+
+export function getDefaultSubmoduleForModule(moduleId: number): string | null {
+  if (moduleId === 1) return "Interior";
+  if (moduleId === 3) return "Starting_Procedure";
+  if (moduleId === 4) return "Node_Information";
+  return null;
+}
+
+export function resolveCanonicalSubmodule(
+  rawSubmodule?: string | null,
+  moduleId?: number | null,
+): CanonicalSubmoduleDef | null {
+  if (!rawSubmodule || typeof rawSubmodule !== "string") return null;
+  const trimmed = rawSubmodule.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  const normUnderscore = lower.replace(/[\s-]+/g, "_");
+
+  for (const def of CANONICAL_SUBMODULES) {
+    if (moduleId && def.module_id !== moduleId) continue;
+    if (
+      def.submodule_id.toLowerCase() === lower ||
+      def.submodule_id.toLowerCase() === normUnderscore ||
+      def.display_name.toLowerCase() === lower ||
+      def.aliases.some(
+        (a) => a === lower || a.replace(/[\s-]+/g, "_") === normUnderscore,
+      )
+    ) {
+      return def;
+    }
+  }
+  return null;
+}
+
+export function normalizeSubmoduleId(
+  rawSubmodule?: string | null,
+  moduleId?: number | null,
+): string | null {
+  const canonical = resolveCanonicalSubmodule(rawSubmodule, moduleId);
+  if (canonical) return canonical.submodule_id;
+  if (!rawSubmodule || typeof rawSubmodule !== "string") return null;
+  const trimmed = rawSubmodule.trim();
+  if (!trimmed) return null;
+  return trimmed.replace(/\s+/g, "_");
+}
+
+export function getSubmoduleDisplayName(submoduleId?: string | null): string | null {
+  if (!submoduleId) return null;
+  const found = CANONICAL_SUBMODULES.find(
+    (s) => s.submodule_id.toLowerCase() === submoduleId.trim().toLowerCase(),
+  );
+  return found ? found.display_name : submoduleId.replace(/_/g, " ");
+}
+
+export const VERIFIED_SEED_EQUIPMENT: Array<{
+  object_id: string;
+  equipment_name: string;
+  module_id: number;
+  main_module: string;
+  submodule_id: string;
+}> = [
+  {
+    object_id: "WAP7_INT_ENV_FAN_LEFT",
+    equipment_name: "Loco Pilot Crew Fan",
+    module_id: 1,
+    main_module: "Interior",
+    submodule_id: "Interior",
+  },
+  {
+    object_id: "WAP7_INT_INST_KAVACH",
+    equipment_name: "Kavach (TCAS) Display & Unit",
+    module_id: 1,
+    main_module: "Interior",
+    submodule_id: "Interior",
+  },
+  {
+    object_id: "WAP7_INT_INST_TELPRO",
+    equipment_name: "Speed Recorder & Indicator (SPM)",
+    module_id: 1,
+    main_module: "Interior",
+    submodule_id: "Interior",
+  },
+  {
+    object_id: "WAP7_INT_C_ZLI",
+    equipment_name: "Switch for Instrument light (ZLI)",
+    module_id: 1,
+    main_module: "Interior",
+    submodule_id: "Interior",
+  },
+];
+
 export function resolveModuleFromCatalog(
   moduleId?: number | null,
   moduleNameOrKey?: string | null,

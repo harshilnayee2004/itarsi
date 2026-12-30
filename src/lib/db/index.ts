@@ -3,6 +3,11 @@ import {
   Attempt,
   ObjectVisit,
   AttemptObjectVisitsSummary,
+  EquipmentCatalogItem,
+  EquipmentCatalogSyncLog,
+  SubmoduleCatalogTotal,
+  ModuleSessionEntry,
+  ModuleSessionSummary,
   Question,
   CreateQuestionInput,
   QuestionnaireResult,
@@ -165,6 +170,7 @@ export async function recordObjectVisit(input: {
   attempt_id: number;
   user_id: number;
   module_id: number;
+  submodule_id?: string | null;
   object_id: string;
   visited_at?: string;
 }): Promise<{
@@ -179,9 +185,83 @@ export async function recordObjectVisit(input: {
 export async function getObjectVisitsByAttempt(
   attemptId: number,
   moduleId?: number,
+  submoduleId?: string,
 ): Promise<AttemptObjectVisitsSummary> {
   const adapter = getAdapter();
-  return adapter.getObjectVisitsByAttempt(attemptId, moduleId);
+  return adapter.getObjectVisitsByAttempt(attemptId, moduleId, submoduleId);
+}
+
+// ----------------- EQUIPMENT CATALOG -----------------
+
+export async function syncEquipmentCatalog(input: {
+  catalog_version: string;
+  synced_by?: string | null;
+  replace_missing_as_ineligible?: boolean;
+  is_complete_sync?: boolean;
+  items: Array<{
+    object_id: string;
+    equipment_name?: string | null;
+    module_id: number;
+    main_module: string;
+    submodule_id: string;
+    is_eligible: boolean;
+  }>;
+}): Promise<{
+  catalog_version: string;
+  upserted_count: number;
+  marked_ineligible_count: number;
+  totals_by_submodule: SubmoduleCatalogTotal[];
+  sync_log: EquipmentCatalogSyncLog;
+}> {
+  const adapter = getAdapter();
+  return adapter.syncEquipmentCatalog(input);
+}
+
+export async function getEquipmentCatalog(filters?: {
+  module_id?: number;
+  submodule_id?: string;
+  eligible_only?: boolean;
+}): Promise<{
+  items: EquipmentCatalogItem[];
+  totals_by_submodule: SubmoduleCatalogTotal[];
+  catalog_version: string | null;
+  latest_sync: EquipmentCatalogSyncLog | null;
+}> {
+  const adapter = getAdapter();
+  return adapter.getEquipmentCatalog(filters);
+}
+
+// ----------------- MODULE SESSION ENTRIES -----------------
+
+export async function upsertModuleSessionEntry(input: {
+  entry_id: string;
+  user_id: number;
+  attempt_id: number;
+  module_id: number | null;
+  main_module: string;
+  sub_module: string;
+  entry_sequence: number;
+  entry_timestamp_utc: string;
+  exit_timestamp_utc?: string | null;
+  duration_seconds?: number | null;
+  is_open: boolean;
+  closed_reason?: string | null;
+}): Promise<{ created: boolean; entry: ModuleSessionEntry }> {
+  const adapter = getAdapter();
+  return adapter.upsertModuleSessionEntry(input);
+}
+
+export async function getModuleSessionEntries(filters: {
+  user_id?: number;
+  attempt_id?: number;
+  module_id?: number;
+  sub_module?: string;
+}): Promise<{
+  entries: ModuleSessionEntry[];
+  modules: ModuleSessionSummary[];
+}> {
+  const adapter = getAdapter();
+  return adapter.getModuleSessionEntries(filters);
 }
 
 // ----------------- PASSWORD RESET OTP & TOKENS -----------------

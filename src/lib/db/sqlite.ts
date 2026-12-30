@@ -4,6 +4,11 @@ import {
   Attempt,
   ObjectVisit,
   AttemptObjectVisitsSummary,
+  EquipmentCatalogItem,
+  EquipmentCatalogSyncLog,
+  SubmoduleCatalogTotal,
+  ModuleSessionEntry,
+  ModuleSessionSummary,
   Question,
   CreateQuestionInput,
   QuestionnaireResult,
@@ -14,6 +19,9 @@ import {
   RawUserRow,
   RawAttemptRow,
   RawObjectVisitRow,
+  RawEquipmentCatalogRow,
+  RawEquipmentCatalogSyncLogRow,
+  RawModuleSessionEntryRow,
   RawQuestionRow,
   RawQuestionnaireResultRow,
 } from "./types";
@@ -21,7 +29,13 @@ import {
   mapUserRow,
   mapAttemptRow,
   mapObjectVisitRow,
-  groupObjectVisitsByModule,
+  mapEquipmentCatalogRow,
+  mapEquipmentCatalogSyncLogRow,
+  computeTotalsBySubmodule,
+  makeSubmoduleSyncKey,
+  mapModuleSessionEntryRow,
+  summarizeModuleSessions,
+  groupObjectVisitsBySubmodule,
   buildAttemptObjectVisitsSummary,
   mapQuestionRow,
   mapQuestionnaireResultRow,
@@ -30,7 +44,12 @@ import {
   toUtcIsoString,
   isRunningAttemptStatusValue,
 } from "./utils";
-import { ALL_MODULE_PERMISSION_FIELDS } from "../constants";
+import {
+  ALL_MODULE_PERMISSION_FIELDS,
+  VERIFIED_SEED_EQUIPMENT,
+  getDefaultSubmoduleForModule,
+  normalizeSubmoduleId,
+} from "../constants";
 import { DEFAULT_SEED_USERS } from "./seed";
 
 export class SqliteAdapter implements DatabaseAdapter {
@@ -153,6 +172,7 @@ export class SqliteAdapter implements DatabaseAdapter {
         attempt_id INTEGER NOT NULL,
         user_id INTEGER NOT NULL,
         module_id INTEGER NOT NULL,
+        submodule_id TEXT DEFAULT NULL,
         object_id TEXT NOT NULL,
         visited_at DATETIME NOT NULL,
         UNIQUE(attempt_id, module_id, object_id)
@@ -160,7 +180,93 @@ export class SqliteAdapter implements DatabaseAdapter {
 
       CREATE INDEX IF NOT EXISTS idx_object_visits_attempt_module
         ON object_visits(attempt_id, module_id);
+
+      CREATE TABLE IF NOT EXISTS equipment_catalog (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        object_id TEXT NOT NULL UNIQUE,
+        equipment_name TEXT DEFAULT NULL,
+        module_id INTEGER NOT NULL,
+        main_module TEXT NOT NULL,
+        submodule_id TEXT NOT NULL,
+        is_eligible BOOLEAN NOT NULL DEFAULT 1,
+        catalog_version TEXT DEFAULT NULL,
+        created_at DATETIME NOT NULL,
+        updated_at DATETIME NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_equipment_catalog_mod_sub_elig
+        ON equipment_catalog(module_id, submodule_id, is_eligible);
+
+      CREATE INDEX IF NOT EXISTS idx_equipment_catalog_object_id
+        ON equipment_catalog(object_id);
+
+      CREATE TABLE IF NOT EXISTS equipment_catalog_sync_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        catalog_version TEXT NOT NULL,
+        synced_at DATETIME NOT NULL,
+        synced_by TEXT DEFAULT NULL,
+        total_items INTEGER NOT NULL,
+        eligible_items INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS equipment_catalog_submodule_syncs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        module_id INTEGER NOT NULL,
+        main_module TEXT NOT NULL,
+        submodule_id TEXT NOT NULL,
+        catalog_version TEXT NOT NULL,
+        synced_at DATETIME NOT NULL,
+        synced_by TEXT DEFAULT NULL,
+        total_items INTEGER NOT NULL DEFAULT 0,
+        eligible_items INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(module_id, submodule_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS module_session_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entry_id TEXT NOT NULL UNIQUE,
+        user_id INTEGER NOT NULL,
+        attempt_id INTEGER NOT NULL,
+        module_id INTEGER DEFAULT NULL,
+        main_module TEXT NOT NULL,
+        sub_module TEXT NOT NULL,
+        entry_sequence INTEGER NOT NULL,
+        entry_timestamp_utc TEXT NOT NULL,
+        exit_timestamp_utc TEXT DEFAULT NULL,
+        duration_seconds REAL DEFAULT NULL,
+        is_open BOOLEAN NOT NULL DEFAULT 0,
+        closed_reason TEXT DEFAULT NULL,
+        created_at DATETIME NOT NULL,
+        updated_at DATETIME NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_mse_attempt_user
+        ON module_session_entries(attempt_id, user_id);
+
+      CREATE INDEX IF NOT EXISTS idx_mse_attempt_mod_sub
+        ON module_session_entries(attempt_id, main_module, sub_module);
+
+      CREATE INDEX IF NOT EXISTS idx_mse_user_mod_sub
+        ON module_session_entries(user_id, main_module, sub_module);
     `);
+
+    // Ensure object_visits table has submodule_id column
+    const visitColRows = this.db
+      .prepare("PRAGMA table_info(object_visits)")
+      .all() as Array<{ name: string }>;
+    const visitCols = new Set(visitColRows.map((c) => c.name));
+    if (!visitCols.has("submodule_id")) {
+      try {
+        this.db.exec(
+          "ALTER TABLE object_visits ADD COLUMN submodule_id TEXT DEFAULT NULL",
+        );
+      } catch {
+        // Column may already exist
+      }
+    }
+    this.db.exec(
+      "CREATE INDEX IF NOT EXISTS idx_object_visits_attempt_mod_sub ON object_visits(attempt_id, module_id, submodule_id)",
+    );
 
     // Ensure columns exist on legacy tables
     const userCols = this.getUserColumns();
@@ -279,6 +385,28 @@ export class SqliteAdapter implements DatabaseAdapter {
     this.db.exec(
       "CREATE INDEX IF NOT EXISTS idx_attempts_running_last_seen ON attempts(attempt_status, last_seen_at)",
     );
+
+    // Seed verified equipment catalog items idempotently (never overwrite later syncs)
+    const nowIso = new Date().toISOString();
+    const seedStmt = this.db.prepare(`
+      INSERT OR IGNORE INTO equipment_catalog (
+        object_id, equipment_name, module_id, main_module, submodule_id,
+        is_eligible, catalog_version, created_at, updated_at
+      ) VALUES (
+        @object_id, @equipment_name, @module_id, @main_module, @submodule_id,
+        1, 'seed-verified-v1', @now, @now
+      )
+    `);
+    for (const item of VERIFIED_SEED_EQUIPMENT) {
+      seedStmt.run({
+        object_id: item.object_id,
+        equipment_name: item.equipment_name,
+        module_id: item.module_id,
+        main_module: item.main_module,
+        submodule_id: item.submodule_id,
+        now: nowIso,
+      });
+    }
 
     // Seed if empty
     const countRow = this.db
@@ -521,6 +649,13 @@ export class SqliteAdapter implements DatabaseAdapter {
     `)
       .all() as RawAttemptRow[];
 
+    const catalogItems = (
+      db
+        .prepare(`SELECT * FROM equipment_catalog ORDER BY id ASC`)
+        .all() as RawEquipmentCatalogRow[]
+    ).map(mapEquipmentCatalogRow);
+    const syncedSubmodules = this.getSyncedSubmoduleKeysSync(db);
+
     const visitRows = db
       .prepare(`SELECT * FROM object_visits ORDER BY id ASC`)
       .all() as RawObjectVisitRow[];
@@ -532,12 +667,42 @@ export class SqliteAdapter implements DatabaseAdapter {
       visitsByAttempt.set(mapped.attempt_id, list);
     }
 
+    const sessionRows = db
+      .prepare(
+        `SELECT * FROM module_session_entries ORDER BY entry_sequence ASC, id ASC`,
+      )
+      .all() as RawModuleSessionEntryRow[];
+    const sessionsByAttempt = new Map<number, ModuleSessionEntry[]>();
+    for (const sr of sessionRows) {
+      const mapped = mapModuleSessionEntryRow(sr);
+      const list = sessionsByAttempt.get(mapped.attempt_id) ?? [];
+      list.push(mapped);
+      sessionsByAttempt.set(mapped.attempt_id, list);
+    }
+
     return rows.map((row) => {
       const attempt = mapAttemptRow(row);
       const attemptVisits = visitsByAttempt.get(attempt.id) ?? [];
-      attempt.object_visits = groupObjectVisitsByModule(attemptVisits);
+      attempt.object_visits = groupObjectVisitsBySubmodule(
+        attemptVisits,
+        catalogItems,
+        syncedSubmodules,
+      );
+      const attemptSessions = sessionsByAttempt.get(attempt.id) ?? [];
+      attempt.module_sessions = summarizeModuleSessions(attemptSessions);
       return attempt;
     });
+  }
+
+  private getSyncedSubmoduleKeysSync(db: Database.Database): Set<string> {
+    const syncRows = db
+      .prepare(`SELECT module_id, submodule_id FROM equipment_catalog_submodule_syncs`)
+      .all() as Array<{ module_id: number; submodule_id: string }>;
+    const set = new Set<string>();
+    for (const sr of syncRows) {
+      set.add(makeSubmoduleSyncKey(Number(sr.module_id), String(sr.submodule_id)));
+    }
+    return set;
   }
 
   public async getAttemptById(id: number): Promise<Attempt | null> {
@@ -557,11 +722,27 @@ export class SqliteAdapter implements DatabaseAdapter {
       .get(id) as RawAttemptRow | undefined;
     if (!row) return null;
     const attempt = mapAttemptRow(row);
+    const catalogItems = (
+      db
+        .prepare(`SELECT * FROM equipment_catalog ORDER BY id ASC`)
+        .all() as RawEquipmentCatalogRow[]
+    ).map(mapEquipmentCatalogRow);
+    const syncedSubmodules = this.getSyncedSubmoduleKeysSync(db);
     const visitRows = db
       .prepare(`SELECT * FROM object_visits WHERE attempt_id = ? ORDER BY id ASC`)
       .all(id) as RawObjectVisitRow[];
-    attempt.object_visits = groupObjectVisitsByModule(
+    attempt.object_visits = groupObjectVisitsBySubmodule(
       visitRows.map(mapObjectVisitRow),
+      catalogItems,
+      syncedSubmodules,
+    );
+    const sessionRows = db
+      .prepare(
+        `SELECT * FROM module_session_entries WHERE attempt_id = ? ORDER BY entry_sequence ASC, id ASC`,
+      )
+      .all(id) as RawModuleSessionEntryRow[];
+    attempt.module_sessions = summarizeModuleSessions(
+      sessionRows.map(mapModuleSessionEntryRow),
     );
     return attempt;
   }
@@ -985,6 +1166,7 @@ export class SqliteAdapter implements DatabaseAdapter {
   public async deleteAttempt(id: number): Promise<boolean> {
     const db = this.getDb();
     db.prepare("DELETE FROM object_visits WHERE attempt_id = ?").run(id);
+    db.prepare("DELETE FROM module_session_entries WHERE attempt_id = ?").run(id);
     const info = db.prepare("DELETE FROM attempts WHERE id = ?").run(id);
     return info.changes > 0;
   }
@@ -992,6 +1174,7 @@ export class SqliteAdapter implements DatabaseAdapter {
   public async dropAllAttempts(): Promise<boolean> {
     const db = this.getDb();
     db.prepare("DELETE FROM object_visits").run();
+    db.prepare("DELETE FROM module_session_entries").run();
     db.prepare("DELETE FROM attempts").run();
     return true;
   }
@@ -1000,6 +1183,7 @@ export class SqliteAdapter implements DatabaseAdapter {
     attempt_id: number;
     user_id: number;
     module_id: number;
+    submodule_id?: string | null;
     object_id: string;
     visited_at?: string;
   }): Promise<{
@@ -1010,21 +1194,45 @@ export class SqliteAdapter implements DatabaseAdapter {
     const db = this.getDb();
     const visitedAt = toUtcIsoString(input.visited_at) || new Date().toISOString();
 
+    const catalogRow = db
+      .prepare(`SELECT * FROM equipment_catalog WHERE object_id = ? LIMIT 1`)
+      .get(input.object_id) as RawEquipmentCatalogRow | undefined;
+
+    const resolvedSubmoduleId =
+      normalizeSubmoduleId(input.submodule_id, input.module_id) ??
+      catalogRow?.submodule_id ??
+      getDefaultSubmoduleForModule(input.module_id) ??
+      null;
+
     const info = db
       .prepare(`
         INSERT OR IGNORE INTO object_visits (
-          attempt_id, user_id, module_id, object_id, visited_at
+          attempt_id, user_id, module_id, submodule_id, object_id, visited_at
         ) VALUES (
-          @attempt_id, @user_id, @module_id, @object_id, @visited_at
+          @attempt_id, @user_id, @module_id, @submodule_id, @object_id, @visited_at
         )
       `)
       .run({
         attempt_id: input.attempt_id,
         user_id: input.user_id,
         module_id: input.module_id,
+        submodule_id: resolvedSubmoduleId,
         object_id: input.object_id,
         visited_at: visitedAt,
       });
+
+    if (info.changes === 0 && resolvedSubmoduleId) {
+      db.prepare(`
+        UPDATE object_visits
+        SET submodule_id = COALESCE(submodule_id, ?)
+        WHERE attempt_id = ? AND module_id = ? AND object_id = ?
+      `).run(
+        resolvedSubmoduleId,
+        input.attempt_id,
+        input.module_id,
+        input.object_id,
+      );
+    }
 
     const row = db
       .prepare(`
@@ -1035,9 +1243,13 @@ export class SqliteAdapter implements DatabaseAdapter {
       .get(input.attempt_id, input.module_id, input.object_id) as RawObjectVisitRow;
 
     const visit = mapObjectVisitRow(row);
+    visit.equipment_name = catalogRow?.equipment_name ?? null;
+    visit.display_name = catalogRow?.equipment_name ?? visit.object_id;
+
     const summary = await this.getObjectVisitsByAttempt(
       input.attempt_id,
       input.module_id,
+      resolvedSubmoduleId ?? undefined,
     );
 
     return {
@@ -1050,6 +1262,7 @@ export class SqliteAdapter implements DatabaseAdapter {
   public async getObjectVisitsByAttempt(
     attemptId: number,
     moduleId?: number,
+    submoduleId?: string,
   ): Promise<AttemptObjectVisitsSummary> {
     const db = this.getDb();
     const rows = (
@@ -1066,8 +1279,397 @@ export class SqliteAdapter implements DatabaseAdapter {
             .all(attemptId)
     ) as RawObjectVisitRow[];
 
+    const catalogItems = (
+      db
+        .prepare(`SELECT * FROM equipment_catalog ORDER BY id ASC`)
+        .all() as RawEquipmentCatalogRow[]
+    ).map(mapEquipmentCatalogRow);
+    const syncedSubmodules = this.getSyncedSubmoduleKeysSync(db);
+
     const visits = rows.map(mapObjectVisitRow);
-    return buildAttemptObjectVisitsSummary(attemptId, visits, moduleId);
+    return buildAttemptObjectVisitsSummary(
+      attemptId,
+      visits,
+      catalogItems,
+      moduleId,
+      submoduleId,
+      syncedSubmodules,
+    );
+  }
+
+  public async syncEquipmentCatalog(input: {
+    catalog_version: string;
+    synced_by?: string | null;
+    replace_missing_as_ineligible?: boolean;
+    is_complete_sync?: boolean;
+    items: Array<{
+      object_id: string;
+      equipment_name?: string | null;
+      module_id: number;
+      main_module: string;
+      submodule_id: string;
+      is_eligible: boolean;
+    }>;
+  }): Promise<{
+    catalog_version: string;
+    upserted_count: number;
+    marked_ineligible_count: number;
+    totals_by_submodule: SubmoduleCatalogTotal[];
+    sync_log: EquipmentCatalogSyncLog;
+  }> {
+    const db = this.getDb();
+    const nowIso = new Date().toISOString();
+
+    const runTx = db.transaction(() => {
+      const upsertStmt = db.prepare(`
+        INSERT INTO equipment_catalog (
+          object_id, equipment_name, module_id, main_module, submodule_id,
+          is_eligible, catalog_version, created_at, updated_at
+        ) VALUES (
+          @object_id, @equipment_name, @module_id, @main_module, @submodule_id,
+          @is_eligible, @catalog_version, @now, @now
+        )
+        ON CONFLICT(object_id) DO UPDATE SET
+          equipment_name = CASE
+            WHEN excluded.equipment_name IS NOT NULL AND TRIM(excluded.equipment_name) != ''
+            THEN excluded.equipment_name
+            ELSE equipment_catalog.equipment_name
+          END,
+          module_id = excluded.module_id,
+          main_module = excluded.main_module,
+          submodule_id = excluded.submodule_id,
+          is_eligible = excluded.is_eligible,
+          catalog_version = excluded.catalog_version,
+          updated_at = excluded.updated_at
+      `);
+
+      const syncedByScope = new Map<string, Set<string>>();
+      let upsertedCount = 0;
+
+      for (const item of input.items) {
+        upsertStmt.run({
+          object_id: item.object_id,
+          equipment_name: item.equipment_name ?? null,
+          module_id: item.module_id,
+          main_module: item.main_module,
+          submodule_id: item.submodule_id,
+          is_eligible: item.is_eligible ? 1 : 0,
+          catalog_version: input.catalog_version,
+          now: nowIso,
+        });
+        upsertedCount += 1;
+
+        const scopeKey = `${item.module_id}::${item.submodule_id}`;
+        let idSet = syncedByScope.get(scopeKey);
+        if (!idSet) {
+          idSet = new Set<string>();
+          syncedByScope.set(scopeKey, idSet);
+        }
+        idSet.add(item.object_id);
+      }
+
+      let markedIneligibleCount = 0;
+      if (input.replace_missing_as_ineligible) {
+        const existingInScopeStmt = db.prepare(`
+          SELECT object_id FROM equipment_catalog
+          WHERE module_id = ? AND submodule_id = ? AND is_eligible = 1
+        `);
+        const markIneligibleStmt = db.prepare(`
+          UPDATE equipment_catalog
+          SET is_eligible = 0, catalog_version = ?, updated_at = ?
+          WHERE module_id = ? AND submodule_id = ? AND object_id = ?
+        `);
+        for (const [scopeKey, idSet] of syncedByScope.entries()) {
+          const [modStr, subId] = scopeKey.split("::");
+          const modId = Number(modStr);
+          const existingRows = existingInScopeStmt.all(modId, subId) as Array<{
+            object_id: string;
+          }>;
+          for (const er of existingRows) {
+            if (!idSet.has(er.object_id)) {
+              const res = markIneligibleStmt.run(
+                input.catalog_version,
+                nowIso,
+                modId,
+                subId,
+                er.object_id,
+              );
+              markedIneligibleCount += res.changes;
+            }
+          }
+        }
+      }
+
+      const allCatalogRows = db
+        .prepare(`SELECT * FROM equipment_catalog ORDER BY id ASC`)
+        .all() as RawEquipmentCatalogRow[];
+      const allItems = allCatalogRows.map(mapEquipmentCatalogRow);
+
+      if (input.is_complete_sync !== false) {
+        const upsertSubSyncStmt = db.prepare(`
+          INSERT INTO equipment_catalog_submodule_syncs (
+            module_id, main_module, submodule_id, catalog_version,
+            synced_at, synced_by, total_items, eligible_items
+          ) VALUES (
+            @module_id, @main_module, @submodule_id, @catalog_version,
+            @synced_at, @synced_by, @total_items, @eligible_items
+          )
+          ON CONFLICT(module_id, submodule_id) DO UPDATE SET
+            main_module = excluded.main_module,
+            catalog_version = excluded.catalog_version,
+            synced_at = excluded.synced_at,
+            synced_by = excluded.synced_by,
+            total_items = excluded.total_items,
+            eligible_items = excluded.eligible_items
+        `);
+        const scopeTotals = computeTotalsBySubmodule(allItems);
+        const scopeTotalMap = new Map(
+          scopeTotals.map((t) => [makeSubmoduleSyncKey(t.module_id, t.submodule_id), t]),
+        );
+        for (const scopeKey of syncedByScope.keys()) {
+          const [modStr, subId] = scopeKey.split("::");
+          const modId = Number(modStr);
+          const stat = scopeTotalMap.get(makeSubmoduleSyncKey(modId, subId));
+          const firstItem = input.items.find(
+            (x) => x.module_id === modId && x.submodule_id === subId,
+          );
+          upsertSubSyncStmt.run({
+            module_id: modId,
+            main_module: stat?.main_module || firstItem?.main_module || `Module ${modId}`,
+            submodule_id: subId,
+            catalog_version: input.catalog_version,
+            synced_at: nowIso,
+            synced_by: input.synced_by ?? null,
+            total_items: stat?.total_count ?? 0,
+            eligible_items: stat?.eligible_count ?? 0,
+          });
+        }
+      }
+
+      const syncedSubmodules = this.getSyncedSubmoduleKeysSync(db);
+      const totals = computeTotalsBySubmodule(allItems, syncedSubmodules);
+      const eligibleTotal = allItems.filter((i) => i.is_eligible).length;
+
+      const logInfo = db
+        .prepare(`
+          INSERT INTO equipment_catalog_sync_logs (
+            catalog_version, synced_at, synced_by, total_items, eligible_items
+          ) VALUES (?, ?, ?, ?, ?)
+        `)
+        .run(
+          input.catalog_version,
+          nowIso,
+          input.synced_by ?? null,
+          allItems.length,
+          eligibleTotal,
+        );
+
+      const logRow = db
+        .prepare(`SELECT * FROM equipment_catalog_sync_logs WHERE id = ?`)
+        .get(Number(logInfo.lastInsertRowid)) as RawEquipmentCatalogSyncLogRow;
+
+      return {
+        catalog_version: input.catalog_version,
+        upserted_count: upsertedCount,
+        marked_ineligible_count: markedIneligibleCount,
+        totals_by_submodule: totals,
+        sync_log: mapEquipmentCatalogSyncLogRow(logRow),
+      };
+    });
+
+    return runTx();
+  }
+
+  public async getEquipmentCatalog(filters?: {
+    module_id?: number;
+    submodule_id?: string;
+    eligible_only?: boolean;
+  }): Promise<{
+    items: EquipmentCatalogItem[];
+    totals_by_submodule: SubmoduleCatalogTotal[];
+    catalog_version: string | null;
+    latest_sync: EquipmentCatalogSyncLog | null;
+  }> {
+    const db = this.getDb();
+    const allRows = db
+      .prepare(`SELECT * FROM equipment_catalog ORDER BY module_id ASC, submodule_id ASC, id ASC`)
+      .all() as RawEquipmentCatalogRow[];
+    const allItems = allRows.map(mapEquipmentCatalogRow);
+    const syncedSubmodules = this.getSyncedSubmoduleKeysSync(db);
+    const totals = computeTotalsBySubmodule(allItems, syncedSubmodules);
+
+    const normalizedSub = filters?.submodule_id
+      ? normalizeSubmoduleId(filters.submodule_id, filters.module_id) ??
+        filters.submodule_id
+      : undefined;
+
+    const filteredItems = allItems.filter((item) => {
+      if (filters?.module_id !== undefined && item.module_id !== filters.module_id) {
+        return false;
+      }
+      if (
+        normalizedSub &&
+        item.submodule_id.toLowerCase() !== normalizedSub.toLowerCase()
+      ) {
+        return false;
+      }
+      if (filters?.eligible_only && !item.is_eligible) {
+        return false;
+      }
+      return true;
+    });
+
+    const latestLogRow = db
+      .prepare(`SELECT * FROM equipment_catalog_sync_logs ORDER BY id DESC LIMIT 1`)
+      .get() as RawEquipmentCatalogSyncLogRow | undefined;
+
+    const latestSync = latestLogRow
+      ? mapEquipmentCatalogSyncLogRow(latestLogRow)
+      : null;
+
+    return {
+      items: filteredItems,
+      totals_by_submodule: totals,
+      catalog_version: latestSync?.catalog_version ?? null,
+      latest_sync: latestSync,
+    };
+  }
+
+  public async upsertModuleSessionEntry(input: {
+    entry_id: string;
+    user_id: number;
+    attempt_id: number;
+    module_id: number | null;
+    main_module: string;
+    sub_module: string;
+    entry_sequence: number;
+    entry_timestamp_utc: string;
+    exit_timestamp_utc?: string | null;
+    duration_seconds?: number | null;
+    is_open: boolean;
+    closed_reason?: string | null;
+  }): Promise<{ created: boolean; entry: ModuleSessionEntry }> {
+    const db = this.getDb();
+    const nowIso = new Date().toISOString();
+    const existing = db
+      .prepare(`SELECT * FROM module_session_entries WHERE entry_id = ? LIMIT 1`)
+      .get(input.entry_id) as RawModuleSessionEntryRow | undefined;
+
+    db.prepare(`
+      INSERT INTO module_session_entries (
+        entry_id, user_id, attempt_id, module_id, main_module, sub_module,
+        entry_sequence, entry_timestamp_utc, exit_timestamp_utc,
+        duration_seconds, is_open, closed_reason, created_at, updated_at
+      ) VALUES (
+        @entry_id, @user_id, @attempt_id, @module_id, @main_module, @sub_module,
+        @entry_sequence, @entry_timestamp_utc, @exit_timestamp_utc,
+        @duration_seconds, @is_open, @closed_reason, @now, @now
+      )
+      ON CONFLICT(entry_id) DO UPDATE SET
+        module_id = COALESCE(excluded.module_id, module_session_entries.module_id),
+        main_module = excluded.main_module,
+        sub_module = excluded.sub_module,
+        entry_sequence = excluded.entry_sequence,
+        entry_timestamp_utc = excluded.entry_timestamp_utc,
+        exit_timestamp_utc = CASE
+          WHEN module_session_entries.is_open = 0 AND module_session_entries.exit_timestamp_utc IS NOT NULL
+               AND (excluded.is_open = 1 OR excluded.exit_timestamp_utc IS NULL)
+          THEN module_session_entries.exit_timestamp_utc
+          ELSE excluded.exit_timestamp_utc
+        END,
+        duration_seconds = CASE
+          WHEN module_session_entries.is_open = 0 AND module_session_entries.duration_seconds IS NOT NULL
+               AND (excluded.is_open = 1 OR excluded.duration_seconds IS NULL)
+          THEN module_session_entries.duration_seconds
+          ELSE excluded.duration_seconds
+        END,
+        is_open = CASE
+          WHEN module_session_entries.is_open = 0 AND module_session_entries.exit_timestamp_utc IS NOT NULL
+          THEN 0
+          ELSE excluded.is_open
+        END,
+        closed_reason = CASE
+          WHEN module_session_entries.is_open = 0 AND module_session_entries.closed_reason IS NOT NULL
+               AND excluded.closed_reason IS NULL
+          THEN module_session_entries.closed_reason
+          ELSE COALESCE(excluded.closed_reason, module_session_entries.closed_reason)
+        END,
+        updated_at = excluded.updated_at
+    `).run({
+      entry_id: input.entry_id,
+      user_id: input.user_id,
+      attempt_id: input.attempt_id,
+      module_id: input.module_id,
+      main_module: input.main_module,
+      sub_module: input.sub_module,
+      entry_sequence: input.entry_sequence,
+      entry_timestamp_utc: input.entry_timestamp_utc,
+      exit_timestamp_utc: input.exit_timestamp_utc ?? null,
+      duration_seconds:
+        input.duration_seconds !== undefined ? input.duration_seconds : null,
+      is_open: input.is_open ? 1 : 0,
+      closed_reason: input.closed_reason ?? null,
+      now: nowIso,
+    });
+
+    const row = db
+      .prepare(`SELECT * FROM module_session_entries WHERE entry_id = ? LIMIT 1`)
+      .get(input.entry_id) as RawModuleSessionEntryRow;
+
+    return {
+      created: !existing,
+      entry: mapModuleSessionEntryRow(row),
+    };
+  }
+
+  public async getModuleSessionEntries(filters: {
+    user_id?: number;
+    attempt_id?: number;
+    module_id?: number;
+    sub_module?: string;
+  }): Promise<{
+    entries: ModuleSessionEntry[];
+    modules: ModuleSessionSummary[];
+  }> {
+    const db = this.getDb();
+    const where: string[] = [];
+    const params: any[] = [];
+
+    if (filters.user_id !== undefined) {
+      where.push("user_id = ?");
+      params.push(filters.user_id);
+    }
+    if (filters.attempt_id !== undefined) {
+      where.push("attempt_id = ?");
+      params.push(filters.attempt_id);
+    }
+    if (filters.module_id !== undefined) {
+      where.push("module_id = ?");
+      params.push(filters.module_id);
+    }
+
+    const sql =
+      `SELECT * FROM module_session_entries` +
+      (where.length ? ` WHERE ${where.join(" AND ")}` : "") +
+      ` ORDER BY entry_sequence ASC, id ASC`;
+
+    const rows = db.prepare(sql).all(...params) as RawModuleSessionEntryRow[];
+    let entries = rows.map(mapModuleSessionEntryRow);
+
+    if (filters.sub_module) {
+      const targetSub =
+        normalizeSubmoduleId(filters.sub_module, filters.module_id) ??
+        filters.sub_module;
+      entries = entries.filter((e) => {
+        const normEntry = normalizeSubmoduleId(e.sub_module, e.module_id) ?? e.sub_module;
+        return normEntry.toLowerCase() === targetSub.toLowerCase();
+      });
+    }
+
+    return {
+      entries,
+      modules: summarizeModuleSessions(entries),
+    };
   }
 
   public async checkPasswordResetRateLimit(

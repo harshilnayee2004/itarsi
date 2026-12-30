@@ -6,7 +6,12 @@ import {
   parsePositiveIntId,
   resolveOptionalUserFromBody,
 } from "@/lib/attemptLifecycle";
-import { resolveModuleFromCatalog } from "@/lib/constants";
+import { requireAuthenticatedUser } from "@/lib/authSession";
+import {
+  normalizeSubmoduleId,
+  resolveCanonicalSubmodule,
+  resolveModuleFromCatalog,
+} from "@/lib/constants";
 import {
   endStaleHeartbeatAttempts,
   getAttemptById,
@@ -15,24 +20,27 @@ import {
   recordObjectVisit,
 } from "@/lib/db";
 
-export const dynamic = "force-dynamic";
-
-const ROUTE = "attempts/object-visits";
-
 export async function GET(request: Request) {
+  const ROUTE = "GET /api/attempts/object-visits";
   try {
-    const { searchParams } = new URL(request.url);
-    const rawAttemptId =
-      searchParams.get("attempt_id") ?? searchParams.get("attemptId");
+    const { user: authUser, errorResponse } =
+      await requireAuthenticatedUser(request);
+    if (errorResponse || !authUser) return errorResponse!;
 
-    if (!rawAttemptId || !rawAttemptId.trim()) {
+    const { searchParams } = new URL(request.url);
+    const attemptIdParam = searchParams.get("attempt_id");
+    const moduleIdParam = searchParams.get("module_id");
+    const submoduleParam =
+      searchParams.get("submodule_id") ?? searchParams.get("sub_module");
+
+    if (!attemptIdParam) {
       const msg = "attempt_id query parameter is required";
       logAttemptEvent(ROUTE, { httpStatus: 400, error: msg });
       return NextResponse.json({ error: msg }, { status: 400 });
     }
 
-    const attemptId = parsePositiveIntId(rawAttemptId);
-    if (attemptId === null) {
+    const attemptId = parsePositiveIntId(attemptIdParam);
+    if (!attemptId) {
       const msg = "attempt_id must be a positive integer";
       logAttemptEvent(ROUTE, { httpStatus: 400, error: msg });
       return NextResponse.json({ error: msg }, { status: 400 });
@@ -40,7 +48,7 @@ export async function GET(request: Request) {
 
     const attempt = await getAttemptById(attemptId);
     if (!attempt) {
-      const msg = `Attempt #${attemptId} not found`;
+      const msg = `Attempt with ID ${attemptId} not found`;
       logAttemptEvent(ROUTE, {
         httpStatus: 404,
         attemptId,
@@ -49,13 +57,20 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: msg }, { status: 404 });
     }
 
-    const rawModuleId =
-      searchParams.get("module_id") ?? searchParams.get("moduleId");
-    let resolvedModuleId: number | undefined;
+    if (authUser.role !== "admin" && attempt.user_id !== authUser.id) {
+      const msg = "Forbidden: you can only access your own attempt object visits";
+      logAttemptEvent(ROUTE, {
+        httpStatus: 403,
+        attemptId,
+        error: msg,
+      });
+      return NextResponse.json({ error: msg }, { status: 403 });
+    }
 
-    if (rawModuleId !== null && rawModuleId.trim() !== "") {
-      const parsedMod = parsePositiveIntId(rawModuleId);
-      if (parsedMod === null) {
+    let resolvedModuleId: number | undefined;
+    if (moduleIdParam !== null && moduleIdParam.trim() !== "") {
+      const parsedMod = parsePositiveIntId(moduleIdParam);
+      if (!parsedMod) {
         const msg = "module_id must be a positive integer";
         logAttemptEvent(ROUTE, { httpStatus: 400, attemptId, error: msg });
         return NextResponse.json({ error: msg }, { status: 400 });
@@ -69,67 +84,71 @@ export async function GET(request: Request) {
       resolvedModuleId = modInfo.id;
     }
 
-    const summary = await getObjectVisitsByAttempt(attemptId, resolvedModuleId);
+    let resolvedSubmoduleId: string | undefined;
+    if (submoduleParam !== null && submoduleParam.trim() !== "") {
+      const canonical = resolveCanonicalSubmodule(
+        submoduleParam,
+        resolvedModuleId,
+      );
+      if (resolvedModuleId === undefined && canonical) {
+        resolvedModuleId = canonical.module_id;
+      }
+      resolvedSubmoduleId =
+        normalizeSubmoduleId(submoduleParam, resolvedModuleId) ??
+        submoduleParam.trim();
+    }
 
-    return NextResponse.json(
-      {
-        ...summary,
-        attempt_status: attempt.attempt_status,
-      },
-      { status: 200 },
+    const summary = await getObjectVisitsByAttempt(
+      attemptId,
+      resolvedModuleId,
+      resolvedSubmoduleId,
     );
-  } catch (error: any) {
-    const msg = error?.message || "Internal Server Error";
+
+    return NextResponse.json(summary);
+  } catch (err: any) {
+    const msg = err?.message || "Failed to retrieve object visits";
     logAttemptEvent(ROUTE, { httpStatus: 500, error: msg });
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
+  const ROUTE = "POST /api/attempts/object-visits";
   try {
-    const { body, errorResponse } = await parseJsonBodySafe(request, ROUTE);
-    if (errorResponse || !body) return errorResponse!;
+    const { user: authUser, errorResponse } =
+      await requireAuthenticatedUser(request);
+    if (errorResponse || !authUser) return errorResponse!;
 
     await endStaleHeartbeatAttempts();
 
-    // 1. Validate object_id
-    const rawObjectId = body.object_id ?? body.objectId;
-    const cleanObjectId =
-      typeof rawObjectId === "string"
-        ? rawObjectId.trim()
-        : typeof rawObjectId === "number" && Number.isFinite(rawObjectId)
-          ? String(rawObjectId)
+    const { body, errorResponse: parseErr } = await parseJsonBodySafe(
+      request,
+      ROUTE,
+    );
+    if (parseErr || !body) return parseErr!;
+
+    const rawObjectId =
+      typeof body.object_id === "string"
+        ? body.object_id.trim()
+        : typeof body.objectId === "string"
+          ? body.objectId.trim()
           : "";
 
-    if (!cleanObjectId || cleanObjectId.length > 255) {
-      const msg =
-        "object_id is required and must be a non-empty string (max 255 chars)";
+    if (!rawObjectId) {
+      const msg = "object_id is required and must be a non-empty string";
       logAttemptEvent(ROUTE, { httpStatus: 400, error: msg });
       return NextResponse.json({ error: msg }, { status: 400 });
     }
 
-    // 2. Validate module_id / module_name
     const rawModuleId = body.module_id ?? body.moduleId;
-    const rawModuleName =
-      body.module_name ?? body.moduleName ?? body.module_key ?? body.moduleKey;
-
-    const hasModuleId =
-      rawModuleId !== undefined &&
-      rawModuleId !== null &&
-      String(rawModuleId).trim() !== "";
-    const hasModuleName =
-      typeof rawModuleName === "string" && rawModuleName.trim().length > 0;
-
-    if (!hasModuleId && !hasModuleName) {
-      const msg = "module_id or module_name is required";
-      logAttemptEvent(ROUTE, { httpStatus: 400, error: msg });
-      return NextResponse.json({ error: msg }, { status: 400 });
-    }
+    const rawModuleName = body.module_name ?? body.moduleName;
+    const rawSubmodule =
+      body.submodule_id ?? body.submoduleId ?? body.sub_module ?? body.subModule;
 
     let resolvedModule = null;
-    if (hasModuleId) {
+    if (rawModuleId !== undefined && rawModuleId !== null && rawModuleId !== "") {
       const parsedModId = parsePositiveIntId(rawModuleId);
-      if (parsedModId === null) {
+      if (!parsedModId) {
         const msg = "module_id must be a positive integer";
         logAttemptEvent(ROUTE, { httpStatus: 400, error: msg });
         return NextResponse.json({ error: msg }, { status: 400 });
@@ -140,41 +159,74 @@ export async function POST(request: Request) {
         logAttemptEvent(ROUTE, { httpStatus: 404, error: msg });
         return NextResponse.json({ error: msg }, { status: 404 });
       }
-    } else {
+    } else if (
+      rawModuleName !== undefined &&
+      rawModuleName !== null &&
+      String(rawModuleName).trim() !== ""
+    ) {
       resolvedModule = resolveModuleFromCatalog(null, String(rawModuleName));
       if (!resolvedModule) {
         const msg = `Module "${rawModuleName}" not found in catalog`;
         logAttemptEvent(ROUTE, { httpStatus: 404, error: msg });
         return NextResponse.json({ error: msg }, { status: 404 });
       }
+    } else if (typeof rawSubmodule === "string" && rawSubmodule.trim() !== "") {
+      const canonical = resolveCanonicalSubmodule(rawSubmodule);
+      if (canonical) {
+        resolvedModule = resolveModuleFromCatalog(canonical.module_id);
+      }
     }
 
-    // 3. Resolve attempt_id and/or user
+    if (!resolvedModule) {
+      const msg = "module_id or module_name is required";
+      logAttemptEvent(ROUTE, { httpStatus: 400, error: msg });
+      return NextResponse.json({ error: msg }, { status: 400 });
+    }
+
+    const resolvedSubmoduleId =
+      typeof rawSubmodule === "string" && rawSubmodule.trim() !== ""
+        ? normalizeSubmoduleId(rawSubmodule, resolvedModule.id)
+        : null;
+
     const rawAttemptId = body.attempt_id ?? body.attemptId;
-    const hasAttemptId =
+    let explicitAttemptId: number | null = null;
+    if (
       rawAttemptId !== undefined &&
       rawAttemptId !== null &&
-      String(rawAttemptId).trim() !== "";
-
-    let explicitAttemptId: number | null = null;
-    if (hasAttemptId) {
+      rawAttemptId !== ""
+    ) {
       explicitAttemptId = parsePositiveIntId(rawAttemptId);
-      if (explicitAttemptId === null) {
-        const msg = `Invalid attempt_id provided: "${rawAttemptId}"`;
+      if (!explicitAttemptId) {
+        const msg = "attempt_id must be a positive integer";
         logAttemptEvent(ROUTE, { httpStatus: 400, error: msg });
         return NextResponse.json({ error: msg }, { status: 400 });
       }
     }
 
-    const userResolution = await resolveOptionalUserFromBody(body, ROUTE);
-    if (userResolution.errorResponse) return userResolution.errorResponse;
-    const matchedUser = userResolution.user;
+    const optionalUser = await resolveOptionalUserFromBody(body, ROUTE);
+    if (optionalUser.errorResponse) {
+      return optionalUser.errorResponse;
+    }
+
+    if (
+      authUser.role !== "admin" &&
+      optionalUser.user &&
+      optionalUser.user.id !== authUser.id
+    ) {
+      const msg = "Forbidden: cannot record object visits for another user";
+      logAttemptEvent(ROUTE, {
+        httpStatus: 403,
+        attemptId: explicitAttemptId,
+        error: msg,
+      });
+      return NextResponse.json({ error: msg }, { status: 403 });
+    }
 
     let targetAttempt = null;
     if (explicitAttemptId !== null) {
       targetAttempt = await getAttemptById(explicitAttemptId);
       if (!targetAttempt) {
-        const msg = `Attempt #${explicitAttemptId} not found`;
+        const msg = `Attempt with ID ${explicitAttemptId} not found`;
         logAttemptEvent(ROUTE, {
           httpStatus: 404,
           attemptId: explicitAttemptId,
@@ -182,96 +234,85 @@ export async function POST(request: Request) {
         });
         return NextResponse.json({ error: msg }, { status: 404 });
       }
-
-      if (matchedUser && targetAttempt.user_id !== matchedUser.id) {
-        const msg = `Attempt #${explicitAttemptId} belongs to another user`;
+      if (authUser.role !== "admin" && targetAttempt.user_id !== authUser.id) {
+        const msg = `Forbidden: Attempt ${targetAttempt.id} does not belong to the authenticated user`;
         logAttemptEvent(ROUTE, {
           httpStatus: 403,
           attemptId: targetAttempt.id,
           oldStatus: targetAttempt.attempt_status,
-          newStatus: targetAttempt.attempt_status,
+          error: msg,
+        });
+        return NextResponse.json({ error: msg }, { status: 403 });
+      }
+      if (optionalUser.user && targetAttempt.user_id !== optionalUser.user.id) {
+        const msg = `Attempt ${targetAttempt.id} does not belong to user ${optionalUser.user.id}`;
+        logAttemptEvent(ROUTE, {
+          httpStatus: 403,
+          attemptId: targetAttempt.id,
+          oldStatus: targetAttempt.attempt_status,
           error: msg,
         });
         return NextResponse.json({ error: msg }, { status: 403 });
       }
     } else {
-      if (!matchedUser) {
-        const msg =
-          "Provide attempt_id, user_id, or user_email to record an object visit";
-        logAttemptEvent(ROUTE, { httpStatus: 400, error: msg });
-        return NextResponse.json({ error: msg }, { status: 400 });
-      }
-
-      targetAttempt = await getLatestRunningAttempt(
-        matchedUser.id,
-        resolvedModule.id,
-      );
+      const targetUserId = optionalUser.user?.id ?? authUser.id;
+      targetAttempt = await getLatestRunningAttempt(targetUserId);
       if (!targetAttempt) {
-        const msg = "No running attempt found for user";
+        const msg = `No active running attempt found for user ${targetUserId}`;
         logAttemptEvent(ROUTE, { httpStatus: 404, error: msg });
         return NextResponse.json({ error: msg }, { status: 404 });
       }
     }
 
-    // 4. Reject visits after attempt has ended
     if (!isAttemptCurrentlyRunning(targetAttempt)) {
-      const msg = `Cannot record object visit: attempt #${targetAttempt.id} has already ended (${targetAttempt.attempt_status})`;
+      const msg = `Cannot record object visit: attempt ${targetAttempt.id} is already "${targetAttempt.attempt_status}"`;
       logAttemptEvent(ROUTE, {
         httpStatus: 409,
         attemptId: targetAttempt.id,
         oldStatus: targetAttempt.attempt_status,
-        newStatus: targetAttempt.attempt_status,
-        endReason: targetAttempt.end_reason,
         error: msg,
       });
-      return NextResponse.json(
-        {
-          error: msg,
-          attempt_id: targetAttempt.id,
-          attempt_status: targetAttempt.attempt_status,
-          end_reason: targetAttempt.end_reason ?? null,
-        },
-        { status: 409 },
-      );
+      return NextResponse.json({ error: msg }, { status: 409 });
     }
 
-    // 5. Record visit idempotently
-    const rawVisitedAt = body.visited_at ?? body.visitedAt;
-    const { inserted, visit, summary } = await recordObjectVisit({
+    const result = await recordObjectVisit({
       attempt_id: targetAttempt.id,
       user_id: targetAttempt.user_id,
       module_id: resolvedModule.id,
-      object_id: cleanObjectId,
-      visited_at: typeof rawVisitedAt === "string" ? rawVisitedAt : undefined,
+      submodule_id: resolvedSubmoduleId,
+      object_id: rawObjectId,
+      visited_at:
+        typeof body.visited_at === "string" ? body.visited_at : undefined,
     });
 
-    const httpStatus = inserted ? 201 : 200;
+    const httpStatus = result.inserted ? 201 : 200;
     logAttemptEvent(ROUTE, {
       httpStatus,
       attemptId: targetAttempt.id,
       oldStatus: targetAttempt.attempt_status,
       newStatus: targetAttempt.attempt_status,
-      action: inserted
-        ? `visit_recorded(mod=${resolvedModule.id},obj=${cleanObjectId})`
-        : `visit_duplicate(mod=${resolvedModule.id},obj=${cleanObjectId})`,
     });
 
     return NextResponse.json(
       {
         success: true,
-        duplicate: !inserted,
-        visit,
-        attempt_id: targetAttempt.id,
-        module_id: resolvedModule.id,
-        module_name: resolvedModule.name,
-        visited_count: summary.visited_count,
-        total_objects: summary.total_objects,
-        visited_object_ids: summary.visited_object_ids,
+        duplicate: !result.inserted,
+        visit: result.visit,
+        attempt_id: result.summary.attempt_id,
+        module_id: result.summary.module_id,
+        module_name: result.summary.module_name,
+        submodule_id:
+          result.visit.submodule_id ?? result.summary.submodule_id ?? null,
+        equipment_name: result.visit.equipment_name ?? null,
+        visited_count: result.summary.visited_count,
+        total_objects: result.summary.total_objects,
+        visited_object_ids: result.summary.visited_object_ids,
+        visited_objects: result.summary.visited_objects,
       },
       { status: httpStatus },
     );
-  } catch (error: any) {
-    const msg = error?.message || "Internal Server Error";
+  } catch (err: any) {
+    const msg = err?.message || "Failed to record object visit";
     logAttemptEvent(ROUTE, { httpStatus: 500, error: msg });
     return NextResponse.json({ error: msg }, { status: 500 });
   }

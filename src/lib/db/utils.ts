@@ -6,22 +6,34 @@ import {
   Mistake,
   AttemptSummary,
   ObjectVisit,
+  VisitedObjectItem,
   ModuleObjectVisitSummary,
   AttemptObjectVisitsSummary,
+  EquipmentCatalogItem,
+  EquipmentCatalogSyncLog,
+  SubmoduleCatalogTotal,
+  ModuleSessionEntry,
+  ModuleSessionSummary,
   Question,
   QuestionOptionKey,
   QuestionnaireResult,
   QuestionnaireAnswerRecord,
 } from "@/types";
 import {
+  CANONICAL_SUBMODULES,
   MODULE_CATALOG,
   MODULE_ID_TO_NAME,
-  getModuleTotalObjects,
+  getDefaultSubmoduleForModule,
+  getSubmoduleDisplayName,
+  normalizeSubmoduleId,
 } from "../constants";
 import {
   RawUserRow,
   RawAttemptRow,
   RawObjectVisitRow,
+  RawEquipmentCatalogRow,
+  RawEquipmentCatalogSyncLogRow,
+  RawModuleSessionEntryRow,
   RawQuestionRow,
   RawQuestionnaireResultRow,
 } from "./types";
@@ -512,52 +524,344 @@ export function mapQuestionnaireResultRow(
   };
 }
 
+export function mapEquipmentCatalogRow(
+  row: RawEquipmentCatalogRow,
+): EquipmentCatalogItem {
+  return {
+    id: Number(row.id),
+    object_id: String(row.object_id),
+    equipment_name: row.equipment_name ?? null,
+    module_id: Number(row.module_id),
+    main_module: String(row.main_module),
+    submodule_id: String(row.submodule_id),
+    is_eligible: Boolean(row.is_eligible),
+    catalog_version: row.catalog_version ?? null,
+    created_at:
+      toUtcIsoString(row.created_at) || new Date().toISOString(),
+    updated_at:
+      toUtcIsoString(row.updated_at) || new Date().toISOString(),
+  };
+}
+
+export function mapEquipmentCatalogSyncLogRow(
+  row: RawEquipmentCatalogSyncLogRow,
+): EquipmentCatalogSyncLog {
+  return {
+    id: Number(row.id),
+    catalog_version: String(row.catalog_version),
+    synced_at:
+      toUtcIsoString(row.synced_at) || new Date().toISOString(),
+    synced_by: row.synced_by ?? null,
+    total_items: Number(row.total_items),
+    eligible_items: Number(row.eligible_items),
+  };
+}
+
+export function makeSubmoduleSyncKey(
+  moduleId: number,
+  submoduleId: string,
+): string {
+  return `${moduleId}::${submoduleId.trim().toLowerCase()}`;
+}
+
+export function computeTotalsBySubmodule(
+  catalogItems: EquipmentCatalogItem[],
+  syncedSubmodules: Set<string> = new Set(),
+): SubmoduleCatalogTotal[] {
+  const map = new Map<string, SubmoduleCatalogTotal>();
+  for (const item of catalogItems) {
+    const key = makeSubmoduleSyncKey(item.module_id, item.submodule_id);
+    let entry = map.get(key);
+    if (!entry) {
+      entry = {
+        module_id: item.module_id,
+        main_module: item.main_module,
+        submodule_id: item.submodule_id,
+        eligible_count: 0,
+        total_count: 0,
+        is_synced: syncedSubmodules.has(key),
+      };
+      map.set(key, entry);
+    }
+    entry.total_count += 1;
+    if (item.is_eligible) {
+      entry.eligible_count += 1;
+    }
+  }
+  return Array.from(map.values()).sort(
+    (a, b) =>
+      a.module_id - b.module_id ||
+      a.submodule_id.localeCompare(b.submodule_id),
+  );
+}
+
 export function mapObjectVisitRow(row: RawObjectVisitRow): ObjectVisit {
   return {
     id: Number(row.id),
     attempt_id: Number(row.attempt_id),
     user_id: Number(row.user_id),
     module_id: Number(row.module_id),
+    submodule_id: row.submodule_id ?? null,
     object_id: String(row.object_id),
     visited_at:
       toUtcIsoString(row.visited_at) || new Date().toISOString(),
   };
 }
 
-export function groupObjectVisitsByModule(
-  visits: ObjectVisit[],
-): ModuleObjectVisitSummary[] {
-  const byMod = new Map<number, string[]>();
-  for (const v of visits) {
-    const list = byMod.get(v.module_id) ?? [];
-    if (!list.includes(v.object_id)) {
-      list.push(v.object_id);
+function buildCatalogLookup(
+  catalogItems: EquipmentCatalogItem[],
+  syncedSubmodules: Set<string> = new Set(),
+) {
+  const byObjectId = new Map<string, EquipmentCatalogItem>();
+  const eligibleBySub = new Map<string, number>();
+  const eligibleByMod = new Map<number, number>();
+
+  for (const item of catalogItems) {
+    byObjectId.set(item.object_id, item);
+    if (item.is_eligible) {
+      const subKey = makeSubmoduleSyncKey(item.module_id, item.submodule_id);
+      eligibleBySub.set(subKey, (eligibleBySub.get(subKey) ?? 0) + 1);
+      eligibleByMod.set(
+        item.module_id,
+        (eligibleByMod.get(item.module_id) ?? 0) + 1,
+      );
     }
-    byMod.set(v.module_id, list);
   }
 
-  return Array.from(byMod.entries())
-    .sort((a, b) => a[0] - b[0])
-    .map(([modId, objectIds]) => ({
-      module_id: modId,
-      module_name: MODULE_ID_TO_NAME[modId] || `Module ${modId}`,
-      visited_count: objectIds.length,
-      total_objects: getModuleTotalObjects(modId),
-      visited_object_ids: objectIds,
+  const getSubmoduleTotal = (
+    moduleId: number,
+    submoduleId?: string | null,
+  ): number | null => {
+    if (!submoduleId) return null;
+    const subKey = makeSubmoduleSyncKey(moduleId, submoduleId);
+    if (!syncedSubmodules.has(subKey)) return null;
+    return eligibleBySub.get(subKey) ?? 0;
+  };
+
+  const getParentModuleTotal = (moduleId: number): number | null => {
+    const canonicalSubs = CANONICAL_SUBMODULES.filter(
+      (s) => s.module_id === moduleId,
+    );
+    if (canonicalSubs.length === 0) return null;
+    const allSynced = canonicalSubs.every((s) =>
+      syncedSubmodules.has(makeSubmoduleSyncKey(moduleId, s.submodule_id)),
+    );
+    if (!allSynced) return null;
+    let sum = 0;
+    for (const s of canonicalSubs) {
+      sum +=
+        eligibleBySub.get(makeSubmoduleSyncKey(moduleId, s.submodule_id)) ?? 0;
+    }
+    return sum;
+  };
+
+  return { byObjectId, getSubmoduleTotal, getParentModuleTotal };
+}
+
+export function groupObjectVisitsBySubmodule(
+  visits: ObjectVisit[],
+  catalogItems: EquipmentCatalogItem[] = [],
+  syncedSubmodules: Set<string> = new Set(),
+): ModuleObjectVisitSummary[] {
+  const { byObjectId, getSubmoduleTotal } = buildCatalogLookup(
+    catalogItems,
+    syncedSubmodules,
+  );
+
+  const grouped = new Map<
+    string,
+    {
+      module_id: number;
+      submodule_id: string | null;
+      items: VisitedObjectItem[];
+      seenIds: Set<string>;
+    }
+  >();
+
+  for (const v of visits) {
+    const cat = byObjectId.get(v.object_id);
+    const effectiveSub =
+      normalizeSubmoduleId(v.submodule_id, v.module_id) ||
+      (cat && cat.module_id === v.module_id ? cat.submodule_id : null) ||
+      getDefaultSubmoduleForModule(v.module_id);
+    const equipmentName = cat?.equipment_name ?? null;
+    const displayName = equipmentName || v.object_id;
+
+    const groupKey = `${v.module_id}::${(effectiveSub || "").toLowerCase()}`;
+    let bucket = grouped.get(groupKey);
+    if (!bucket) {
+      bucket = {
+        module_id: v.module_id,
+        submodule_id: effectiveSub,
+        items: [],
+        seenIds: new Set<string>(),
+      };
+      grouped.set(groupKey, bucket);
+    }
+    if (!bucket.seenIds.has(v.object_id)) {
+      bucket.seenIds.add(v.object_id);
+      bucket.items.push({
+        object_id: v.object_id,
+        equipment_name: equipmentName,
+        display_name: displayName,
+        submodule_id: effectiveSub,
+        visited_at: v.visited_at,
+      });
+    }
+  }
+
+  return Array.from(grouped.values())
+    .sort(
+      (a, b) =>
+        a.module_id - b.module_id ||
+        (a.submodule_id || "").localeCompare(b.submodule_id || ""),
+    )
+    .map((bucket) => ({
+      module_id: bucket.module_id,
+      module_name:
+        MODULE_ID_TO_NAME[bucket.module_id] || `Module ${bucket.module_id}`,
+      submodule_id: bucket.submodule_id,
+      submodule_name: getSubmoduleDisplayName(bucket.submodule_id),
+      visited_count: bucket.items.length,
+      total_objects: getSubmoduleTotal(bucket.module_id, bucket.submodule_id),
+      visited_object_ids: bucket.items.map((i) => i.object_id),
+      visited_objects: bucket.items,
+    }));
+}
+
+export function groupObjectVisitsByModule(
+  visits: ObjectVisit[],
+  catalogItems: EquipmentCatalogItem[] = [],
+  syncedSubmodules: Set<string> = new Set(),
+): ModuleObjectVisitSummary[] {
+  const { byObjectId, getParentModuleTotal } = buildCatalogLookup(
+    catalogItems,
+    syncedSubmodules,
+  );
+
+  const grouped = new Map<
+    number,
+    {
+      module_id: number;
+      items: VisitedObjectItem[];
+      seenIds: Set<string>;
+    }
+  >();
+
+  for (const v of visits) {
+    const cat = byObjectId.get(v.object_id);
+    const effectiveSub =
+      normalizeSubmoduleId(v.submodule_id, v.module_id) ||
+      (cat && cat.module_id === v.module_id ? cat.submodule_id : null) ||
+      getDefaultSubmoduleForModule(v.module_id);
+    const equipmentName = cat?.equipment_name ?? null;
+    const displayName = equipmentName || v.object_id;
+
+    let bucket = grouped.get(v.module_id);
+    if (!bucket) {
+      bucket = {
+        module_id: v.module_id,
+        items: [],
+        seenIds: new Set<string>(),
+      };
+      grouped.set(v.module_id, bucket);
+    }
+    if (!bucket.seenIds.has(v.object_id)) {
+      bucket.seenIds.add(v.object_id);
+      bucket.items.push({
+        object_id: v.object_id,
+        equipment_name: equipmentName,
+        display_name: displayName,
+        submodule_id: effectiveSub,
+        visited_at: v.visited_at,
+      });
+    }
+  }
+
+  return Array.from(grouped.values())
+    .sort((a, b) => a.module_id - b.module_id)
+    .map((bucket) => ({
+      module_id: bucket.module_id,
+      module_name:
+        MODULE_ID_TO_NAME[bucket.module_id] || `Module ${bucket.module_id}`,
+      submodule_id: null,
+      submodule_name: null,
+      visited_count: bucket.items.length,
+      total_objects: getParentModuleTotal(bucket.module_id),
+      visited_object_ids: bucket.items.map((i) => i.object_id),
+      visited_objects: bucket.items,
     }));
 }
 
 export function buildAttemptObjectVisitsSummary(
   attemptId: number,
   visits: ObjectVisit[],
+  catalogItems: EquipmentCatalogItem[] = [],
   filterModuleId?: number,
+  filterSubmoduleId?: string,
+  syncedSubmodules: Set<string> = new Set(),
 ): AttemptObjectVisitsSummary {
-  const filteredVisits =
-    filterModuleId !== undefined
-      ? visits.filter((v) => v.module_id === filterModuleId)
-      : visits;
-  const byModule = groupObjectVisitsByModule(filteredVisits);
-  const visitedIds = filteredVisits.map((v) => v.object_id);
+  const { byObjectId, getSubmoduleTotal, getParentModuleTotal } =
+    buildCatalogLookup(catalogItems, syncedSubmodules);
+
+  const normFilterSub = filterSubmoduleId
+    ? normalizeSubmoduleId(filterSubmoduleId, filterModuleId)
+    : null;
+
+  const enrichedVisits: ObjectVisit[] = [];
+  for (const v of visits) {
+    if (filterModuleId !== undefined && v.module_id !== filterModuleId) continue;
+    const cat = byObjectId.get(v.object_id);
+    const effectiveSub =
+      normalizeSubmoduleId(v.submodule_id, v.module_id) ||
+      (cat && cat.module_id === v.module_id ? cat.submodule_id : null) ||
+      getDefaultSubmoduleForModule(v.module_id);
+    if (
+      normFilterSub &&
+      (effectiveSub || "").toLowerCase() !== normFilterSub.toLowerCase()
+    ) {
+      continue;
+    }
+    const equipmentName = cat?.equipment_name ?? null;
+    enrichedVisits.push({
+      ...v,
+      submodule_id: effectiveSub,
+      equipment_name: equipmentName,
+      display_name: equipmentName || v.object_id,
+    });
+  }
+
+  const byModule = groupObjectVisitsByModule(
+    enrichedVisits,
+    catalogItems,
+    syncedSubmodules,
+  );
+  const bySubmodule = groupObjectVisitsBySubmodule(
+    enrichedVisits,
+    catalogItems,
+    syncedSubmodules,
+  );
+  const visitedObjects: VisitedObjectItem[] = [];
+  const seenObj = new Set<string>();
+  for (const v of enrichedVisits) {
+    const key = `${v.module_id}::${v.object_id}`;
+    if (seenObj.has(key)) continue;
+    seenObj.add(key);
+    visitedObjects.push({
+      object_id: v.object_id,
+      equipment_name: v.equipment_name ?? null,
+      display_name: v.display_name || v.object_id,
+      submodule_id: v.submodule_id ?? null,
+      visited_at: v.visited_at,
+    });
+  }
+
+  let totalObjects: number | null = null;
+  if (filterModuleId !== undefined && normFilterSub) {
+    totalObjects = getSubmoduleTotal(filterModuleId, normFilterSub);
+  } else if (filterModuleId !== undefined) {
+    totalObjects = getParentModuleTotal(filterModuleId);
+  }
 
   return {
     attempt_id: attemptId,
@@ -566,13 +870,128 @@ export function buildAttemptObjectVisitsSummary(
       filterModuleId !== undefined
         ? MODULE_ID_TO_NAME[filterModuleId] || `Module ${filterModuleId}`
         : null,
-    visited_count: visitedIds.length,
-    total_objects:
-      filterModuleId !== undefined
-        ? getModuleTotalObjects(filterModuleId)
-        : null,
-    visited_object_ids: visitedIds,
+    submodule_id: normFilterSub ?? null,
+    visited_count: visitedObjects.length,
+    total_objects: totalObjects,
+    visited_object_ids: visitedObjects.map((o) => o.object_id),
+    visited_objects: visitedObjects,
     by_module: byModule,
-    visits: filteredVisits,
+    by_submodule: bySubmodule,
+    visits: enrichedVisits,
   };
+}
+
+const INVALID_SESSION_CLOSE_REASONS = new Set([
+  "crash_recovered",
+  "aborted",
+  "unclosed",
+  "crash",
+  "unknown",
+]);
+
+export function isValidClosedModuleSession(entry: ModuleSessionEntry): boolean {
+  if (entry.is_open) return false;
+  if (!entry.exit_timestamp_utc || !entry.exit_timestamp_utc.trim()) {
+    return false;
+  }
+  if (
+    typeof entry.duration_seconds !== "number" ||
+    !Number.isFinite(entry.duration_seconds) ||
+    entry.duration_seconds < 0
+  ) {
+    return false;
+  }
+  const reason = (entry.closed_reason || "").trim().toLowerCase();
+  if (reason && INVALID_SESSION_CLOSE_REASONS.has(reason)) {
+    return false;
+  }
+  return true;
+}
+
+export function mapModuleSessionEntryRow(
+  row: RawModuleSessionEntryRow,
+): ModuleSessionEntry {
+  return {
+    id: Number(row.id),
+    entry_id: String(row.entry_id),
+    user_id: Number(row.user_id),
+    attempt_id: Number(row.attempt_id),
+    module_id:
+      row.module_id !== null && row.module_id !== undefined
+        ? Number(row.module_id)
+        : null,
+    main_module: String(row.main_module),
+    sub_module: String(row.sub_module),
+    entry_sequence: Number(row.entry_sequence),
+    entry_timestamp_utc: String(row.entry_timestamp_utc),
+    exit_timestamp_utc: row.exit_timestamp_utc ?? null,
+    duration_seconds:
+      row.duration_seconds !== null && row.duration_seconds !== undefined
+        ? Number(row.duration_seconds)
+        : null,
+    is_open: Boolean(row.is_open),
+    closed_reason: row.closed_reason ?? null,
+    created_at:
+      toUtcIsoString(row.created_at) || new Date().toISOString(),
+    updated_at:
+      toUtcIsoString(row.updated_at) || new Date().toISOString(),
+  };
+}
+
+export function summarizeModuleSessions(
+  entries: ModuleSessionEntry[],
+): ModuleSessionSummary[] {
+  const buckets = new Map<
+    string,
+    {
+      module_id: number | null;
+      main_module: string;
+      sub_module: string;
+      entry_count: number;
+      valid_closed_count: number;
+      duration_sum: number;
+    }
+  >();
+
+  for (const e of entries) {
+    const key = `${e.main_module.toLowerCase()}::${e.sub_module.toLowerCase()}`;
+    let b = buckets.get(key);
+    if (!b) {
+      b = {
+        module_id: e.module_id,
+        main_module: e.main_module,
+        sub_module: e.sub_module,
+        entry_count: 0,
+        valid_closed_count: 0,
+        duration_sum: 0,
+      };
+      buckets.set(key, b);
+    }
+    if (b.module_id === null && e.module_id !== null) {
+      b.module_id = e.module_id;
+    }
+    b.entry_count += 1;
+    if (isValidClosedModuleSession(e)) {
+      b.valid_closed_count += 1;
+      b.duration_sum += e.duration_seconds!;
+    }
+  }
+
+  return Array.from(buckets.values())
+    .sort(
+      (a, b) =>
+        (a.module_id ?? 99) - (b.module_id ?? 99) ||
+        a.main_module.localeCompare(b.main_module) ||
+        a.sub_module.localeCompare(b.sub_module),
+    )
+    .map((b) => ({
+      module_id: b.module_id,
+      main_module: b.main_module,
+      sub_module: b.sub_module,
+      entry_count: b.entry_count,
+      total_duration_seconds:
+        b.valid_closed_count > 0
+          ? Math.round(b.duration_sum * 100) / 100
+          : null,
+    }));
 }

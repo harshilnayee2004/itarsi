@@ -4,6 +4,11 @@ import {
   Attempt,
   ObjectVisit,
   AttemptObjectVisitsSummary,
+  EquipmentCatalogItem,
+  EquipmentCatalogSyncLog,
+  SubmoduleCatalogTotal,
+  ModuleSessionEntry,
+  ModuleSessionSummary,
   Question,
   CreateQuestionInput,
   QuestionnaireResult,
@@ -14,6 +19,9 @@ import {
   RawUserRow,
   RawAttemptRow,
   RawObjectVisitRow,
+  RawEquipmentCatalogRow,
+  RawEquipmentCatalogSyncLogRow,
+  RawModuleSessionEntryRow,
   RawQuestionRow,
   RawQuestionnaireResultRow,
 } from "./types";
@@ -21,7 +29,14 @@ import {
   mapUserRow,
   mapAttemptRow,
   mapObjectVisitRow,
-  groupObjectVisitsByModule,
+  mapEquipmentCatalogRow,
+  mapEquipmentCatalogSyncLogRow,
+  computeTotalsBySubmodule,
+  makeSubmoduleSyncKey,
+  mapModuleSessionEntryRow,
+  summarizeModuleSessions,
+  isValidClosedModuleSession,
+  groupObjectVisitsBySubmodule,
   buildAttemptObjectVisitsSummary,
   mapQuestionRow,
   mapQuestionnaireResultRow,
@@ -30,7 +45,12 @@ import {
   toUtcIsoString,
   isRunningAttemptStatusValue,
 } from "./utils";
-import { ALL_MODULE_PERMISSION_FIELDS } from "../constants";
+import {
+  ALL_MODULE_PERMISSION_FIELDS,
+  VERIFIED_SEED_EQUIPMENT,
+  getDefaultSubmoduleForModule,
+  normalizeSubmoduleId,
+} from "../constants";
 import { DEFAULT_SEED_USERS } from "./seed";
 
 export class PostgresAdapter implements DatabaseAdapter {
@@ -204,12 +224,86 @@ export class PostgresAdapter implements DatabaseAdapter {
           attempt_id INTEGER NOT NULL,
           user_id INTEGER NOT NULL,
           module_id INTEGER NOT NULL,
+          submodule_id VARCHAR(100) DEFAULT NULL,
           object_id VARCHAR(255) NOT NULL,
           visited_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
           UNIQUE(attempt_id, module_id, object_id)
         );
+        ALTER TABLE object_visits ADD COLUMN IF NOT EXISTS submodule_id VARCHAR(100) DEFAULT NULL;
         CREATE INDEX IF NOT EXISTS idx_object_visits_attempt_module ON object_visits(attempt_id, module_id);
+        CREATE INDEX IF NOT EXISTS idx_object_visits_attempt_mod_sub ON object_visits(attempt_id, module_id, submodule_id);
+
+        CREATE TABLE IF NOT EXISTS equipment_catalog (
+          id SERIAL PRIMARY KEY,
+          object_id VARCHAR(255) UNIQUE NOT NULL,
+          equipment_name TEXT DEFAULT NULL,
+          module_id INTEGER NOT NULL,
+          main_module VARCHAR(100) NOT NULL,
+          submodule_id VARCHAR(100) NOT NULL,
+          is_eligible BOOLEAN NOT NULL DEFAULT TRUE,
+          catalog_version VARCHAR(100) DEFAULT NULL,
+          created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_equipment_catalog_object_id ON equipment_catalog(object_id);
+        CREATE INDEX IF NOT EXISTS idx_equipment_catalog_mod_sub_elig ON equipment_catalog(module_id, submodule_id, is_eligible);
+
+        CREATE TABLE IF NOT EXISTS equipment_catalog_sync_logs (
+          id SERIAL PRIMARY KEY,
+          catalog_version VARCHAR(100) NOT NULL,
+          synced_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          synced_by VARCHAR(255) DEFAULT NULL,
+          total_items INTEGER NOT NULL DEFAULT 0,
+          eligible_items INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS equipment_catalog_submodule_syncs (
+          id SERIAL PRIMARY KEY,
+          module_id INTEGER NOT NULL,
+          main_module VARCHAR(100) NOT NULL,
+          submodule_id VARCHAR(100) NOT NULL,
+          catalog_version VARCHAR(100) NOT NULL,
+          synced_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          synced_by VARCHAR(255) DEFAULT NULL,
+          total_items INTEGER NOT NULL DEFAULT 0,
+          eligible_items INTEGER NOT NULL DEFAULT 0,
+          UNIQUE(module_id, submodule_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS module_session_entries (
+          id SERIAL PRIMARY KEY,
+          entry_id VARCHAR(255) UNIQUE NOT NULL,
+          user_id INTEGER NOT NULL,
+          attempt_id INTEGER NOT NULL,
+          module_id INTEGER DEFAULT NULL,
+          main_module VARCHAR(100) NOT NULL,
+          sub_module VARCHAR(100) NOT NULL,
+          entry_sequence INTEGER NOT NULL,
+          entry_timestamp_utc VARCHAR(100) NOT NULL,
+          exit_timestamp_utc VARCHAR(100) DEFAULT NULL,
+          duration_seconds DOUBLE PRECISION DEFAULT NULL,
+          is_open BOOLEAN NOT NULL DEFAULT FALSE,
+          closed_reason VARCHAR(100) DEFAULT NULL,
+          created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_module_sessions_attempt_user ON module_session_entries(attempt_id, user_id);
+        CREATE INDEX IF NOT EXISTS idx_module_sessions_attempt_mod_sub ON module_session_entries(attempt_id, main_module, sub_module);
+        CREATE INDEX IF NOT EXISTS idx_module_sessions_user_mod_sub ON module_session_entries(user_id, main_module, sub_module);
       `);
+
+      // Idempotent seed of ONLY the 4 verified Interior equipment items (never overwrites later syncs)
+      for (const eq of VERIFIED_SEED_EQUIPMENT) {
+        await client.query(
+          `
+          INSERT INTO equipment_catalog (
+            object_id, equipment_name, module_id, main_module, submodule_id, is_eligible, catalog_version
+          ) VALUES ($1, $2, $3, $4, $5, TRUE, 'seed_verified_v1')
+          ON CONFLICT (object_id) DO NOTHING
+          `,
+          [eq.object_id, eq.equipment_name, eq.module_id, eq.main_module, eq.submodule_id],
+        );
+      }
 
       // Check if users table is empty and seed if needed
       const countRes = await client.query(
@@ -433,12 +527,56 @@ export class PostgresAdapter implements DatabaseAdapter {
       visitsByAttempt.set(mapped.attempt_id, list);
     }
 
+    const catalogRes = await this.pool.query(
+      `SELECT * FROM equipment_catalog ORDER BY id ASC`,
+    );
+    const catalogItems = (catalogRes.rows as RawEquipmentCatalogRow[]).map(
+      mapEquipmentCatalogRow,
+    );
+    const syncedSubmodules = await this.getSyncedSubmoduleKeys();
+
+    const sessionsRes = await this.pool.query(
+      `SELECT * FROM module_session_entries ORDER BY entry_sequence ASC, id ASC`,
+    );
+    const sessionsByAttempt = new Map<number, ModuleSessionEntry[]>();
+    for (const sr of sessionsRes.rows as RawModuleSessionEntryRow[]) {
+      const mapped = mapModuleSessionEntryRow(sr);
+      const list = sessionsByAttempt.get(mapped.attempt_id) ?? [];
+      list.push(mapped);
+      sessionsByAttempt.set(mapped.attempt_id, list);
+    }
+
     return res.rows.map((row: RawAttemptRow) => {
       const attempt = mapAttemptRow(row);
       const attemptVisits = visitsByAttempt.get(attempt.id) ?? [];
-      attempt.object_visits = groupObjectVisitsByModule(attemptVisits);
+      attempt.object_visits = groupObjectVisitsBySubmodule(
+        attemptVisits,
+        catalogItems,
+        syncedSubmodules,
+      );
+      attempt.module_sessions = summarizeModuleSessions(
+        sessionsByAttempt.get(attempt.id) ?? [],
+      );
       return attempt;
     });
+  }
+
+  private async getSyncedSubmoduleKeys(
+    querier: { query: (sql: string, params?: any[]) => Promise<{ rows: any[] }> } = this.pool,
+  ): Promise<Set<string>> {
+    const syncRes = await querier.query(
+      `SELECT module_id, submodule_id FROM equipment_catalog_submodule_syncs`,
+    );
+    const set = new Set<string>();
+    for (const sr of syncRes.rows as Array<{
+      module_id: number;
+      submodule_id: string;
+    }>) {
+      set.add(
+        makeSubmoduleSyncKey(Number(sr.module_id), String(sr.submodule_id)),
+      );
+    }
+    return set;
   }
 
   public async getAttemptById(id: number): Promise<Attempt | null> {
@@ -463,8 +601,26 @@ export class PostgresAdapter implements DatabaseAdapter {
       `SELECT * FROM object_visits WHERE attempt_id = $1 ORDER BY id ASC`,
       [id],
     );
-    attempt.object_visits = groupObjectVisitsByModule(
+    const catalogRes = await this.pool.query(
+      `SELECT * FROM equipment_catalog ORDER BY id ASC`,
+    );
+    const catalogItems = (catalogRes.rows as RawEquipmentCatalogRow[]).map(
+      mapEquipmentCatalogRow,
+    );
+    const syncedSubmodules = await this.getSyncedSubmoduleKeys();
+    attempt.object_visits = groupObjectVisitsBySubmodule(
       (visitsRes.rows as RawObjectVisitRow[]).map(mapObjectVisitRow),
+      catalogItems,
+      syncedSubmodules,
+    );
+    const sessionsRes = await this.pool.query(
+      `SELECT * FROM module_session_entries WHERE attempt_id = $1 ORDER BY entry_sequence ASC, id ASC`,
+      [id],
+    );
+    attempt.module_sessions = summarizeModuleSessions(
+      (sessionsRes.rows as RawModuleSessionEntryRow[]).map(
+        mapModuleSessionEntryRow,
+      ),
     );
     return attempt;
   }
@@ -877,6 +1033,10 @@ export class PostgresAdapter implements DatabaseAdapter {
     await this.pool.query("DELETE FROM object_visits WHERE attempt_id = $1", [
       id,
     ]);
+    await this.pool.query(
+      "DELETE FROM module_session_entries WHERE attempt_id = $1",
+      [id],
+    );
     const res = await this.pool.query("DELETE FROM attempts WHERE id = $1", [
       id,
     ]);
@@ -886,6 +1046,7 @@ export class PostgresAdapter implements DatabaseAdapter {
   public async dropAllAttempts(): Promise<boolean> {
     await this.init();
     await this.pool.query("DELETE FROM object_visits");
+    await this.pool.query("DELETE FROM module_session_entries");
     await this.pool.query("DELETE FROM attempts");
     return true;
   }
@@ -894,6 +1055,7 @@ export class PostgresAdapter implements DatabaseAdapter {
     attempt_id: number;
     user_id: number;
     module_id: number;
+    submodule_id?: string | null;
     object_id: string;
     visited_at?: string;
   }): Promise<{
@@ -904,17 +1066,34 @@ export class PostgresAdapter implements DatabaseAdapter {
     await this.init();
     const visitedAt = toUtcIsoString(input.visited_at) || new Date().toISOString();
 
+    const catRes = await this.pool.query(
+      `SELECT * FROM equipment_catalog WHERE object_id = $1 LIMIT 1`,
+      [input.object_id],
+    );
+    const catItem =
+      catRes.rows.length > 0
+        ? mapEquipmentCatalogRow(catRes.rows[0] as RawEquipmentCatalogRow)
+        : null;
+
+    const resolvedSubmodule =
+      normalizeSubmoduleId(input.submodule_id, input.module_id) ||
+      (catItem && catItem.module_id === input.module_id
+        ? catItem.submodule_id
+        : null) ||
+      getDefaultSubmoduleForModule(input.module_id);
+
     const insertRes = await this.pool.query(
       `
       INSERT INTO object_visits (
-        attempt_id, user_id, module_id, object_id, visited_at
-      ) VALUES ($1, $2, $3, $4, $5)
+        attempt_id, user_id, module_id, submodule_id, object_id, visited_at
+      ) VALUES ($1, $2, $3, $4, $5, $6)
       ON CONFLICT (attempt_id, module_id, object_id) DO NOTHING
       `,
       [
         input.attempt_id,
         input.user_id,
         input.module_id,
+        resolvedSubmodule,
         input.object_id,
         new Date(visitedAt),
       ],
@@ -929,10 +1108,24 @@ export class PostgresAdapter implements DatabaseAdapter {
       [input.attempt_id, input.module_id, input.object_id],
     );
 
-    const visit = mapObjectVisitRow(rowRes.rows[0] as RawObjectVisitRow);
+    const rawRow = rowRes.rows[0] as RawObjectVisitRow;
+    if (!rawRow.submodule_id && resolvedSubmodule) {
+      await this.pool.query(
+        `UPDATE object_visits SET submodule_id = $1 WHERE id = $2`,
+        [resolvedSubmodule, rawRow.id],
+      );
+      rawRow.submodule_id = resolvedSubmodule;
+    }
+
+    const visit = {
+      ...mapObjectVisitRow(rawRow),
+      equipment_name: catItem?.equipment_name ?? null,
+      display_name: catItem?.equipment_name || String(rawRow.object_id),
+    };
     const summary = await this.getObjectVisitsByAttempt(
       input.attempt_id,
       input.module_id,
+      resolvedSubmodule ?? undefined,
     );
 
     return {
@@ -945,6 +1138,7 @@ export class PostgresAdapter implements DatabaseAdapter {
   public async getObjectVisitsByAttempt(
     attemptId: number,
     moduleId?: number,
+    submoduleId?: string,
   ): Promise<AttemptObjectVisitsSummary> {
     await this.init();
     const res =
@@ -958,8 +1152,430 @@ export class PostgresAdapter implements DatabaseAdapter {
             [attemptId],
           );
 
+    const catalogRes = await this.pool.query(
+      `SELECT * FROM equipment_catalog ORDER BY id ASC`,
+    );
+    const catalogItems = (catalogRes.rows as RawEquipmentCatalogRow[]).map(
+      mapEquipmentCatalogRow,
+    );
+    const syncedSubmodules = await this.getSyncedSubmoduleKeys();
+
     const visits = (res.rows as RawObjectVisitRow[]).map(mapObjectVisitRow);
-    return buildAttemptObjectVisitsSummary(attemptId, visits, moduleId);
+    return buildAttemptObjectVisitsSummary(
+      attemptId,
+      visits,
+      catalogItems,
+      moduleId,
+      submoduleId,
+      syncedSubmodules,
+    );
+  }
+
+  public async syncEquipmentCatalog(input: {
+    catalog_version: string;
+    synced_by?: string | null;
+    replace_missing_as_ineligible?: boolean;
+    is_complete_sync?: boolean;
+    items: Array<{
+      object_id: string;
+      equipment_name?: string | null;
+      module_id: number;
+      main_module: string;
+      submodule_id: string;
+      is_eligible: boolean;
+    }>;
+  }): Promise<{
+    catalog_version: string;
+    upserted_count: number;
+    marked_ineligible_count: number;
+    totals_by_submodule: SubmoduleCatalogTotal[];
+    sync_log: EquipmentCatalogSyncLog;
+  }> {
+    await this.init();
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const existingRes = await client.query("SELECT * FROM equipment_catalog");
+      const existingByObj = new Map<string, RawEquipmentCatalogRow>();
+      for (const r of existingRes.rows as RawEquipmentCatalogRow[]) {
+        existingByObj.set(r.object_id, r);
+      }
+
+      const syncedByScope = new Map<string, Set<string>>();
+      let upsertedCount = 0;
+
+      for (const item of input.items) {
+        const existing = existingByObj.get(item.object_id);
+        const hasIncomingName =
+          typeof item.equipment_name === "string" &&
+          item.equipment_name.trim() !== "";
+        const resolvedName = hasIncomingName
+          ? item.equipment_name!.trim()
+          : (existing?.equipment_name ?? null);
+
+        await client.query(
+          `
+          INSERT INTO equipment_catalog (
+            object_id, equipment_name, module_id, main_module, submodule_id, is_eligible, catalog_version
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+          ON CONFLICT (object_id) DO UPDATE SET
+            equipment_name = COALESCE(NULLIF(TRIM(EXCLUDED.equipment_name), ''), equipment_catalog.equipment_name),
+            module_id = EXCLUDED.module_id,
+            main_module = EXCLUDED.main_module,
+            submodule_id = EXCLUDED.submodule_id,
+            is_eligible = EXCLUDED.is_eligible,
+            catalog_version = EXCLUDED.catalog_version,
+            updated_at = CURRENT_TIMESTAMP
+          `,
+          [
+            item.object_id,
+            resolvedName,
+            item.module_id,
+            item.main_module,
+            item.submodule_id,
+            Boolean(item.is_eligible),
+            input.catalog_version,
+          ],
+        );
+        upsertedCount += 1;
+
+        const scopeKey = `${item.module_id}::${item.submodule_id}`;
+        let set = syncedByScope.get(scopeKey);
+        if (!set) {
+          set = new Set<string>();
+          syncedByScope.set(scopeKey, set);
+        }
+        set.add(item.object_id);
+      }
+
+      let markedIneligibleCount = 0;
+      if (input.replace_missing_as_ineligible) {
+        for (const [scopeKey, syncedIds] of syncedByScope.entries()) {
+          const [modStr, subId] = scopeKey.split("::");
+          const modId = Number(modStr);
+          const idArray = Array.from(syncedIds);
+          const upd = await client.query(
+            `
+            UPDATE equipment_catalog
+            SET is_eligible = FALSE, catalog_version = $1, updated_at = CURRENT_TIMESTAMP
+            WHERE module_id = $2 AND submodule_id = $3 AND is_eligible = TRUE AND NOT (object_id = ANY($4::text[]))
+            `,
+            [input.catalog_version, modId, subId, idArray],
+          );
+          markedIneligibleCount += upd.rowCount ?? 0;
+        }
+      }
+
+      const allRes = await client.query(
+        "SELECT * FROM equipment_catalog ORDER BY id ASC",
+      );
+      const allCatalog = (allRes.rows as RawEquipmentCatalogRow[]).map(
+        mapEquipmentCatalogRow,
+      );
+      const eligibleItemsCount = allCatalog.filter((c) => c.is_eligible).length;
+
+      if (input.is_complete_sync !== false) {
+        const scopeTotals = computeTotalsBySubmodule(allCatalog);
+        const scopeTotalMap = new Map(
+          scopeTotals.map((t) => [makeSubmoduleSyncKey(t.module_id, t.submodule_id), t]),
+        );
+        for (const scopeKey of syncedByScope.keys()) {
+          const [modStr, subId] = scopeKey.split("::");
+          const modId = Number(modStr);
+          const stat = scopeTotalMap.get(makeSubmoduleSyncKey(modId, subId));
+          const firstItem = input.items.find(
+            (x) => x.module_id === modId && x.submodule_id === subId,
+          );
+          await client.query(
+            `
+            INSERT INTO equipment_catalog_submodule_syncs (
+              module_id, main_module, submodule_id, catalog_version, synced_by, total_items, eligible_items
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+            ON CONFLICT (module_id, submodule_id) DO UPDATE SET
+              main_module = EXCLUDED.main_module,
+              catalog_version = EXCLUDED.catalog_version,
+              synced_at = CURRENT_TIMESTAMP,
+              synced_by = EXCLUDED.synced_by,
+              total_items = EXCLUDED.total_items,
+              eligible_items = EXCLUDED.eligible_items
+            `,
+            [
+              modId,
+              stat?.main_module || firstItem?.main_module || `Module ${modId}`,
+              subId,
+              input.catalog_version,
+              input.synced_by ?? null,
+              stat?.total_count ?? 0,
+              stat?.eligible_count ?? 0,
+            ],
+          );
+        }
+      }
+
+      const syncedSubmodules = await this.getSyncedSubmoduleKeys(client);
+
+      const logRes = await client.query(
+        `
+        INSERT INTO equipment_catalog_sync_logs (
+          catalog_version, synced_by, total_items, eligible_items
+        ) VALUES ($1, $2, $3, $4)
+        RETURNING *
+        `,
+        [
+          input.catalog_version,
+          input.synced_by ?? null,
+          allCatalog.length,
+          eligibleItemsCount,
+        ],
+      );
+
+      await client.query("COMMIT");
+
+      return {
+        catalog_version: input.catalog_version,
+        upserted_count: upsertedCount,
+        marked_ineligible_count: markedIneligibleCount,
+        totals_by_submodule: computeTotalsBySubmodule(
+          allCatalog,
+          syncedSubmodules,
+        ),
+        sync_log: mapEquipmentCatalogSyncLogRow(
+          logRes.rows[0] as RawEquipmentCatalogSyncLogRow,
+        ),
+      };
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  public async getEquipmentCatalog(filters?: {
+    module_id?: number;
+    submodule_id?: string;
+    eligible_only?: boolean;
+  }): Promise<{
+    items: EquipmentCatalogItem[];
+    totals_by_submodule: SubmoduleCatalogTotal[];
+    catalog_version: string | null;
+    latest_sync: EquipmentCatalogSyncLog | null;
+  }> {
+    await this.init();
+    const res = await this.pool.query(
+      "SELECT * FROM equipment_catalog ORDER BY module_id ASC, submodule_id ASC, id ASC",
+    );
+    const allItems = (res.rows as RawEquipmentCatalogRow[]).map(
+      mapEquipmentCatalogRow,
+    );
+
+    const normSub = filters?.submodule_id
+      ? normalizeSubmoduleId(filters.submodule_id, filters.module_id)
+      : null;
+
+    const filtered = allItems.filter((item) => {
+      if (filters?.module_id !== undefined && item.module_id !== filters.module_id) {
+        return false;
+      }
+      if (
+        normSub &&
+        item.submodule_id.toLowerCase() !== normSub.toLowerCase()
+      ) {
+        return false;
+      }
+      if (filters?.eligible_only && !item.is_eligible) {
+        return false;
+      }
+      return true;
+    });
+
+    const logRes = await this.pool.query(
+      "SELECT * FROM equipment_catalog_sync_logs ORDER BY id DESC LIMIT 1",
+    );
+    const latestSync =
+      logRes.rows.length > 0
+        ? mapEquipmentCatalogSyncLogRow(
+            logRes.rows[0] as RawEquipmentCatalogSyncLogRow,
+          )
+        : null;
+
+    const syncedSubmodules = await this.getSyncedSubmoduleKeys();
+
+    return {
+      items: filtered,
+      totals_by_submodule: computeTotalsBySubmodule(
+        allItems,
+        syncedSubmodules,
+      ),
+      catalog_version: latestSync?.catalog_version ?? null,
+      latest_sync: latestSync,
+    };
+  }
+
+  public async upsertModuleSessionEntry(input: {
+    entry_id: string;
+    user_id: number;
+    attempt_id: number;
+    module_id: number | null;
+    main_module: string;
+    sub_module: string;
+    entry_sequence: number;
+    entry_timestamp_utc: string;
+    exit_timestamp_utc?: string | null;
+    duration_seconds?: number | null;
+    is_open: boolean;
+    closed_reason?: string | null;
+  }): Promise<{ created: boolean; entry: ModuleSessionEntry }> {
+    await this.init();
+
+    const existingRes = await this.pool.query(
+      "SELECT * FROM module_session_entries WHERE entry_id = $1 LIMIT 1",
+      [input.entry_id],
+    );
+
+    if (existingRes.rows.length === 0) {
+      const ins = await this.pool.query(
+        `
+        INSERT INTO module_session_entries (
+          entry_id, user_id, attempt_id, module_id, main_module, sub_module,
+          entry_sequence, entry_timestamp_utc, exit_timestamp_utc, duration_seconds,
+          is_open, closed_reason
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        RETURNING *
+        `,
+        [
+          input.entry_id,
+          input.user_id,
+          input.attempt_id,
+          input.module_id,
+          input.main_module,
+          input.sub_module,
+          input.entry_sequence,
+          input.entry_timestamp_utc,
+          input.exit_timestamp_utc ?? null,
+          typeof input.duration_seconds === "number"
+            ? input.duration_seconds
+            : null,
+          Boolean(input.is_open),
+          input.closed_reason ?? null,
+        ],
+      );
+      return {
+        created: true,
+        entry: mapModuleSessionEntryRow(
+          ins.rows[0] as RawModuleSessionEntryRow,
+        ),
+      };
+    }
+
+    const existing = mapModuleSessionEntryRow(
+      existingRes.rows[0] as RawModuleSessionEntryRow,
+    );
+
+    const incomingClosedValid =
+      !input.is_open &&
+      Boolean(input.exit_timestamp_utc && input.exit_timestamp_utc.trim()) &&
+      typeof input.duration_seconds === "number" &&
+      Number.isFinite(input.duration_seconds) &&
+      input.duration_seconds >= 0;
+
+    if (isValidClosedModuleSession(existing) && !incomingClosedValid) {
+      return { created: false, entry: existing };
+    }
+
+    const upd = await this.pool.query(
+      `
+      UPDATE module_session_entries SET
+        module_id = $1,
+        main_module = $2,
+        sub_module = $3,
+        entry_sequence = $4,
+        entry_timestamp_utc = $5,
+        exit_timestamp_utc = $6,
+        duration_seconds = $7,
+        is_open = $8,
+        closed_reason = $9,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE entry_id = $10
+      RETURNING *
+      `,
+      [
+        input.module_id ?? existing.module_id,
+        input.main_module,
+        input.sub_module,
+        input.entry_sequence,
+        input.entry_timestamp_utc,
+        input.exit_timestamp_utc !== undefined
+          ? input.exit_timestamp_utc
+          : existing.exit_timestamp_utc,
+        input.duration_seconds !== undefined
+          ? input.duration_seconds
+          : existing.duration_seconds,
+        Boolean(input.is_open),
+        input.closed_reason !== undefined
+          ? input.closed_reason
+          : existing.closed_reason,
+        input.entry_id,
+      ],
+    );
+
+    return {
+      created: false,
+      entry: mapModuleSessionEntryRow(
+        upd.rows[0] as RawModuleSessionEntryRow,
+      ),
+    };
+  }
+
+  public async getModuleSessionEntries(filters: {
+    user_id?: number;
+    attempt_id?: number;
+    module_id?: number;
+    sub_module?: string;
+  }): Promise<{
+    entries: ModuleSessionEntry[];
+    modules: ModuleSessionSummary[];
+  }> {
+    await this.init();
+    const conditions: string[] = [];
+    const params: any[] = [];
+    let idx = 1;
+
+    if (filters.user_id !== undefined) {
+      conditions.push(`user_id = $${idx++}`);
+      params.push(filters.user_id);
+    }
+    if (filters.attempt_id !== undefined) {
+      conditions.push(`attempt_id = $${idx++}`);
+      params.push(filters.attempt_id);
+    }
+    if (filters.module_id !== undefined) {
+      conditions.push(`module_id = $${idx++}`);
+      params.push(filters.module_id);
+    }
+    if (filters.sub_module) {
+      const normSub = normalizeSubmoduleId(filters.sub_module, filters.module_id);
+      if (normSub) {
+        conditions.push(`LOWER(sub_module) = LOWER($${idx++})`);
+        params.push(normSub);
+      }
+    }
+
+    const whereSql =
+      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const res = await this.pool.query(
+      `SELECT * FROM module_session_entries ${whereSql} ORDER BY attempt_id ASC, entry_sequence ASC, id ASC`,
+      params,
+    );
+
+    const entries = (res.rows as RawModuleSessionEntryRow[]).map(
+      mapModuleSessionEntryRow,
+    );
+    return {
+      entries,
+      modules: summarizeModuleSessions(entries),
+    };
   }
 
   public async checkPasswordResetRateLimit(

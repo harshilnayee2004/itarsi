@@ -19,27 +19,101 @@ export interface ObjectVisit {
   attempt_id: number;
   user_id: number;
   module_id: number;
+  submodule_id?: string | null;
+  equipment_name?: string | null;
+  display_name?: string;
   object_id: string;
+  visited_at: string;
+}
+
+export interface VisitedObjectItem {
+  object_id: string;
+  equipment_name: string | null;
+  display_name: string;
+  submodule_id: string | null;
   visited_at: string;
 }
 
 export interface ModuleObjectVisitSummary {
   module_id: number;
   module_name: string;
+  submodule_id: string | null;
+  submodule_name?: string | null;
   visited_count: number;
   total_objects: number | null;
   visited_object_ids: string[];
+  visited_objects: VisitedObjectItem[];
 }
 
 export interface AttemptObjectVisitsSummary {
   attempt_id: number;
   module_id: number | null;
   module_name: string | null;
+  submodule_id: string | null;
   visited_count: number;
   total_objects: number | null;
   visited_object_ids: string[];
+  visited_objects: VisitedObjectItem[];
   by_module: ModuleObjectVisitSummary[];
+  by_submodule: ModuleObjectVisitSummary[];
   visits: ObjectVisit[];
+}
+
+export interface EquipmentCatalogItem {
+  id: number;
+  object_id: string;
+  equipment_name: string | null;
+  module_id: number;
+  main_module: string;
+  submodule_id: string;
+  is_eligible: boolean;
+  catalog_version: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EquipmentCatalogSyncLog {
+  id: number;
+  catalog_version: string;
+  synced_at: string;
+  synced_by: string | null;
+  total_items: number;
+  eligible_items: number;
+}
+
+export interface SubmoduleCatalogTotal {
+  module_id: number;
+  main_module: string;
+  submodule_id: string;
+  eligible_count: number;
+  total_count: number;
+  is_synced?: boolean;
+}
+
+export interface ModuleSessionEntry {
+  id: number;
+  entry_id: string;
+  user_id: number;
+  attempt_id: number;
+  module_id: number | null;
+  main_module: string;
+  sub_module: string;
+  entry_sequence: number;
+  entry_timestamp_utc: string;
+  exit_timestamp_utc: string | null;
+  duration_seconds: number | null;
+  is_open: boolean;
+  closed_reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ModuleSessionSummary {
+  module_id: number | null;
+  main_module: string;
+  sub_module: string;
+  entry_count: number;
+  total_duration_seconds: number | null;
 }
 
 export interface UserModulePermissions {
@@ -285,6 +359,7 @@ export interface Attempt {
   end_reason?: AttemptEndReason | string | null;
   endReason?: AttemptEndReason | string | null;
   object_visits?: ModuleObjectVisitSummary[];
+  module_sessions?: ModuleSessionSummary[];
   timestamp?: string;
   raw_data?: any;
 }

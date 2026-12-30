@@ -7,6 +7,7 @@ import PassFailPieChart from "@/components/dashboard/PassFailPieChart";
 import AttemptDetailsModal from "@/components/modals/AttemptDetailsModal";
 import {
   formatObjectsVisitedLabel,
+  formatTimeSpentLabel,
   getDisplayObjectVisits,
 } from "@/components/attempts/ObjectVisitsSummary";
 import { useAppStore } from "@/lib/store";
@@ -306,15 +307,20 @@ export default function UserDashboardPage() {
                       </td>
                       <td>{getScorePill(attempt.score ?? 0)}</td>
                       <td>
-                        <div className="space-y-0.5">
-                          {visitEntries.map((entry) => (
+                        <div className="space-y-1">
+                          {visitEntries.map((entry, idx) => (
                             <div
-                              key={entry.module_id}
+                              key={`${entry.module_id}::${entry.submodule_id || idx}`}
                               className="text-[11px] font-mono text-slate-700"
                             >
-                              {visitEntries.length > 1
-                                ? `${entry.module_name}: ${formatObjectsVisitedLabel(entry)}`
-                                : formatObjectsVisitedLabel(entry)}
+                              <div>
+                                {visitEntries.length > 1 || entry.submodule_id
+                                  ? `${entry.display_title}: ${formatObjectsVisitedLabel(entry)}`
+                                  : formatObjectsVisitedLabel(entry)}
+                              </div>
+                              <div className="text-[10px] text-slate-500">
+                                {formatTimeSpentLabel(entry.total_duration_seconds)}
+                              </div>
                             </div>
                           ))}
                         </div>

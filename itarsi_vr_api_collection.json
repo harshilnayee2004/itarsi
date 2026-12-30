@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "8c6e4f9b-2c4a-4b8d-9e12-7a3f5c8d1b04",
     "name": "Itarsi VR - WAP-7 Simulator & Questionnaire APIs",
-    "description": "Updated Postman Collection (v2.1) for Itarsi VR (Electric Loco Shed, Itarsi — West Central Railway).\n\nCovers all current API routes:\n1. Authentication (login, session check, logout, admin OTP password reset flow)\n2. Users & Module/Submodule Permissions (5 modules, 9 submodules)\n3. Simulation Attempts (list, create/update, dev drop-all, check running, start, heartbeat, submit, get/update/delete by ID)\n4. Questionnaire (fetch with module/submodule/language filters, admin CRUD with language & submodule_id, bulk Excel/CSV upload, answer check by body or path param)\n5. Questionnaire Results (server-side auto-graded submission with attempt_id & Idempotency-Key support, filtered retrieval, deletion)\n6. Object Visits (per-module unique object click tracking and count retrieval for attempts)\n\nModules Catalog:\n- 1: Interior Module (1-1: Cab Familiarization)\n- 2: Exterior Module (2-1: Top View, 2-2: Right View, 2-3: Front View, 2-4: Under Frame (Bottom View))\n- 3: Starting Procedure (3-1: Starting Procedure)\n- 4: Node Information (4-1: Node Animation Mode)\n- 5: Machine Room (5-1: Machine Room 1, 5-2: Machine Room 2)",
+    "description": "Updated Postman Collection (v2.1) for Itarsi VR (Electric Loco Shed, Itarsi — West Central Railway).\n\nCovers all current API routes:\n1. Authentication (login, session check, logout, admin OTP password reset flow)\n2. Users & Module/Submodule Permissions (5 modules, 9 submodules)\n3. Simulation Attempts (list, create/update, dev drop-all, check running, start, heartbeat, submit, get/update/delete by ID)\n4. Questionnaire (fetch with module/submodule/language filters, admin CRUD with language & submodule_id, bulk Excel/CSV upload, answer check by body or path param)\n5. Questionnaire Results (server-side auto-graded submission with attempt_id & Idempotency-Key support, filtered retrieval, deletion)\n6. Object Visits (per-submodule unique object click tracking, readable equipment names, and dynamic catalog totals)\n7. Equipment Catalog (admin catalog sync from Unity ModuleCompletionConfigSet.asset & catalog retrieval)\n8. Module Sessions (per-submodule entry counts and closed session duration tracking)\n\nModules Catalog:\n- 1: Interior (Interior)\n- 2: Exterior (Exterior_Top, Exterior_Right, Exterior_Front, Exterior_Under_Frame)\n- 3: Starting Procedure (Starting_Procedure)\n- 4: Node Information (Node_Information)\n- 5: Machine Room (Machine_Room_1, Machine_Room_2)",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -2039,11 +2039,11 @@
       ]
     },
     {
-      "name": "6. Object Visits (Per-Module Tracking)",
-      "description": "Record unique VR object clicks per module during a running attempt and retrieve visited counts & object IDs.",
+      "name": "6. Object Visits (Per-Submodule Tracking)",
+      "description": "Record unique VR object clicks per module & submodule during a running attempt and retrieve visited counts, readable names, and dynamic catalog totals. Requires authenticated session cookie or Bearer token.",
       "item": [
         {
-          "name": "[VR] Record Object Visit",
+          "name": "[VR] Record Object Visit (with Submodule ID)",
           "request": {
             "method": "POST",
             "header": [
@@ -2054,7 +2054,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"attempt_id\": 1,\n  \"module_id\": 1,\n  \"object_id\": \"pantograph_switch\"\n}",
+              "raw": "{\n  \"attempt_id\": 1,\n  \"module_id\": 1,\n  \"submodule_id\": \"Interior\",\n  \"object_id\": \"WAP7_INT_ENV_FAN_LEFT\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2072,7 +2072,7 @@
                 "object-visits"
               ]
             },
-            "description": "Records a unique object click for (attempt_id, module_id, object_id). Repeated clicks on the same object in the same module during the same attempt are idempotent (counted once). Rejects visits after the attempt has ended."
+            "description": "Records a unique object click for (attempt_id, module_id, object_id) with optional submodule_id (auto-resolved from equipment_catalog when omitted). Repeated clicks on the same object in the same module during the same attempt return 200 duplicate:true without incrementing count."
           },
           "response": [
             {
@@ -2080,45 +2080,58 @@
               "status": "Created",
               "code": 201,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"success\": true,\n  \"duplicate\": false,\n  \"visit\": {\n    \"id\": 1,\n    \"attempt_id\": 1,\n    \"user_id\": 2,\n    \"module_id\": 1,\n    \"object_id\": \"pantograph_switch\",\n    \"visited_at\": \"2026-12-30T06:00:00.000Z\"\n  },\n  \"attempt_id\": 1,\n  \"module_id\": 1,\n  \"module_name\": \"Interior Module\",\n  \"visited_count\": 1,\n  \"total_objects\": null,\n  \"visited_object_ids\": [\n    \"pantograph_switch\"\n  ]\n}"
+              "body": "{\n  \"success\": true,\n  \"duplicate\": false,\n  \"visit\": {\n    \"id\": 1,\n    \"attempt_id\": 1,\n    \"user_id\": 2,\n    \"module_id\": 1,\n    \"submodule_id\": \"Interior\",\n    \"object_id\": \"WAP7_INT_ENV_FAN_LEFT\",\n    \"equipment_name\": \"Loco Pilot Crew Fan\",\n    \"display_name\": \"Loco Pilot Crew Fan\",\n    \"visited_at\": \"2026-12-30T06:00:00.000Z\"\n  },\n  \"attempt_id\": 1,\n  \"module_id\": 1,\n  \"module_name\": \"Interior Module\",\n  \"submodule_id\": \"Interior\",\n  \"equipment_name\": \"Loco Pilot Crew Fan\",\n  \"visited_count\": 1,\n  \"total_objects\": 103,\n  \"visited_object_ids\": [\n    \"WAP7_INT_ENV_FAN_LEFT\"\n  ],\n  \"visited_objects\": [\n    {\n      \"object_id\": \"WAP7_INT_ENV_FAN_LEFT\",\n      \"equipment_name\": \"Loco Pilot Crew Fan\",\n      \"display_name\": \"Loco Pilot Crew Fan\",\n      \"submodule_id\": \"Interior\",\n      \"visited_at\": \"2026-12-30T06:00:00.000Z\"\n    }\n  ]\n}"
             },
             {
               "name": "200 OK - Duplicate Click (Count Unchanged)",
               "status": "OK",
               "code": 200,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"success\": true,\n  \"duplicate\": true,\n  \"visit\": {\n    \"id\": 1,\n    \"attempt_id\": 1,\n    \"user_id\": 2,\n    \"module_id\": 1,\n    \"object_id\": \"pantograph_switch\",\n    \"visited_at\": \"2026-12-30T06:00:00.000Z\"\n  },\n  \"attempt_id\": 1,\n  \"module_id\": 1,\n  \"module_name\": \"Interior Module\",\n  \"visited_count\": 1,\n  \"total_objects\": null,\n  \"visited_object_ids\": [\n    \"pantograph_switch\"\n  ]\n}"
-            },
-            {
-              "name": "400 Bad Request - Invalid Module ID",
-              "status": "Bad Request",
-              "code": 400,
-              "_postman_previewlanguage": "json",
-              "body": "{\n  \"error\": \"module_id must be a positive integer\"\n}"
-            },
-            {
-              "name": "404 Not Found - Module Not In Catalog",
-              "status": "Not Found",
-              "code": 404,
-              "_postman_previewlanguage": "json",
-              "body": "{\n  \"error\": \"Module with ID 99 not found in catalog\"\n}"
-            },
-            {
-              "name": "409 Conflict - Attempt Already Ended",
-              "status": "Conflict",
-              "code": 409,
-              "_postman_previewlanguage": "json",
-              "body": "{\n  \"error\": \"Cannot record object visit: attempt #1 has already ended (Ended)\",\n  \"attempt_id\": 1,\n  \"attempt_status\": \"Ended\",\n  \"end_reason\": \"submitted\"\n}"
+              "body": "{\n  \"success\": true,\n  \"duplicate\": true,\n  \"visit\": {\n    \"id\": 1,\n    \"attempt_id\": 1,\n    \"user_id\": 2,\n    \"module_id\": 1,\n    \"submodule_id\": \"Interior\",\n    \"object_id\": \"WAP7_INT_ENV_FAN_LEFT\",\n    \"equipment_name\": \"Loco Pilot Crew Fan\",\n    \"display_name\": \"Loco Pilot Crew Fan\",\n    \"visited_at\": \"2026-12-30T06:00:00.000Z\"\n  },\n  \"attempt_id\": 1,\n  \"module_id\": 1,\n  \"module_name\": \"Interior Module\",\n  \"submodule_id\": \"Interior\",\n  \"equipment_name\": \"Loco Pilot Crew Fan\",\n  \"visited_count\": 1,\n  \"total_objects\": 103,\n  \"visited_object_ids\": [\n    \"WAP7_INT_ENV_FAN_LEFT\"\n  ]\n}"
             }
           ]
         },
         {
-          "name": "[VR] Get Object Visits for Attempt",
+          "name": "[VR] Record Exterior Submodule Visit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"attempt_id\": 1,\n  \"module_id\": 2,\n  \"submodule_id\": \"Exterior_Front\",\n  \"object_id\": \"WAP7_EXT_FR_HEADLIGHT\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts/object-visits",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts",
+                "object-visits"
+              ]
+            },
+            "description": "Records a visit in a specific submodule (e.g., Exterior_Front vs Exterior_Top) so totals stay strictly separated per submodule."
+          },
+          "response": []
+        },
+        {
+          "name": "[VR] Get Object Visits for Attempt (Submodule Filtered)",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/attempts/object-visits?attempt_id={{attemptId}}&module_id={{moduleId}}",
+              "raw": "{{baseUrl}}/api/attempts/object-visits?attempt_id={{attemptId}}&module_id=2&submodule_id=Exterior_Front",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -2134,33 +2147,190 @@
                 },
                 {
                   "key": "module_id",
-                  "value": "{{moduleId}}"
+                  "value": "2"
+                },
+                {
+                  "key": "submodule_id",
+                  "value": "Exterior_Front"
                 }
               ]
             },
-            "description": "Returns unique visited object count, optional total_objects (null until configured in constants.ts), visited_object_ids, and per-module breakdown (by_module). Omit module_id to retrieve all modules for the attempt."
+            "description": "Returns unique visited object count, dynamic total_objects for that exact (module_id, submodule_id), visited_object_ids, visited_objects (with equipment_name), backward-compatible module-level by_module (one entry per module_id), and per-submodule by_submodule breakdown. Omit module_id and submodule_id for all modules/submodules."
           },
           "response": [
             {
-              "name": "200 OK - Object Visits Summary",
+              "name": "200 OK - Submodule Object Visits Summary",
               "status": "OK",
               "code": 200,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"attempt_id\": 1,\n  \"module_id\": 1,\n  \"module_name\": \"Interior Module\",\n  \"visited_count\": 2,\n  \"total_objects\": null,\n  \"visited_object_ids\": [\n    \"pantograph_switch\",\n    \"bldj_handle\"\n  ],\n  \"by_module\": [\n    {\n      \"module_id\": 1,\n      \"module_name\": \"Interior Module\",\n      \"visited_count\": 2,\n      \"total_objects\": null,\n      \"visited_object_ids\": [\n        \"pantograph_switch\",\n        \"bldj_handle\"\n      ]\n    }\n  ],\n  \"visits\": [\n    {\n      \"id\": 1,\n      \"attempt_id\": 1,\n      \"user_id\": 2,\n      \"module_id\": 1,\n      \"object_id\": \"pantograph_switch\",\n      \"visited_at\": \"2026-12-30T06:00:00.000Z\"\n    },\n    {\n      \"id\": 2,\n      \"attempt_id\": 1,\n      \"user_id\": 2,\n      \"module_id\": 1,\n      \"object_id\": \"bldj_handle\",\n      \"visited_at\": \"2026-12-30T06:00:10.000Z\"\n    }\n  ],\n  \"attempt_status\": \"Running\"\n}"
+              "body": "{\n  \"attempt_id\": 1,\n  \"module_id\": 2,\n  \"module_name\": \"Exterior Module\",\n  \"submodule_id\": \"Exterior_Front\",\n  \"visited_count\": 1,\n  \"total_objects\": 20,\n  \"visited_object_ids\": [\n    \"WAP7_EXT_FR_HEADLIGHT\"\n  ],\n  \"visited_objects\": [\n    {\n      \"object_id\": \"WAP7_EXT_FR_HEADLIGHT\",\n      \"equipment_name\": \"Twin Beam Headlight\",\n      \"display_name\": \"Twin Beam Headlight\",\n      \"submodule_id\": \"Exterior_Front\",\n      \"visited_at\": \"2026-12-30T06:01:00.000Z\"\n    }\n  ],\n  \"by_module\": [\n    {\n      \"module_id\": 2,\n      \"module_name\": \"Exterior Module\",\n      \"submodule_id\": null,\n      \"submodule_name\": null,\n      \"visited_count\": 1,\n      \"total_objects\": null,\n      \"visited_object_ids\": [\n        \"WAP7_EXT_FR_HEADLIGHT\"\n      ],\n      \"visited_objects\": [\n        {\n          \"object_id\": \"WAP7_EXT_FR_HEADLIGHT\",\n          \"equipment_name\": \"Twin Beam Headlight\",\n          \"display_name\": \"Twin Beam Headlight\",\n          \"submodule_id\": \"Exterior_Front\",\n          \"visited_at\": \"2026-12-30T06:01:00.000Z\"\n        }\n      ]\n    }\n  ],\n  \"by_submodule\": [\n    {\n      \"module_id\": 2,\n      \"module_name\": \"Exterior Module\",\n      \"submodule_id\": \"Exterior_Front\",\n      \"submodule_name\": \"Exterior Front\",\n      \"visited_count\": 1,\n      \"total_objects\": 20,\n      \"visited_object_ids\": [\n        \"WAP7_EXT_FR_HEADLIGHT\"\n      ],\n      \"visited_objects\": [\n        {\n          \"object_id\": \"WAP7_EXT_FR_HEADLIGHT\",\n          \"equipment_name\": \"Twin Beam Headlight\",\n          \"display_name\": \"Twin Beam Headlight\",\n          \"submodule_id\": \"Exterior_Front\",\n          \"visited_at\": \"2026-12-30T06:01:00.000Z\"\n        }\n      ]\n    }\n  ]\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "7. Equipment Catalog (Dynamic Object Catalog & Sync)",
+      "description": "Manage the dynamic equipment_catalog synced from Unity ModuleCompletionConfigSet.asset. Total object counts are dynamically derived from eligible catalog rows.",
+      "item": [
+        {
+          "name": "[Admin] Sync Equipment Catalog",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"catalog_version\": \"wap7-v1.0.0\",\n  \"replace_missing_as_ineligible\": false,\n  \"items\": [\n    {\n      \"object_id\": \"WAP7_INT_ENV_FAN_LEFT\",\n      \"equipment_name\": \"Loco Pilot Crew Fan\",\n      \"module_id\": 1,\n      \"main_module\": \"Interior\",\n      \"submodule_id\": \"Interior\",\n      \"is_eligible\": true\n    },\n    {\n      \"object_id\": \"WAP7_INT_INST_KAVACH\",\n      \"equipment_name\": \"Kavach (TCAS) Display & Unit\",\n      \"module_id\": 1,\n      \"main_module\": \"Interior\",\n      \"submodule_id\": \"Interior\",\n      \"is_eligible\": true\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             },
-            {
-              "name": "400 Bad Request - Missing attempt_id",
-              "status": "Bad Request",
-              "code": 400,
-              "_postman_previewlanguage": "json",
-              "body": "{\n  \"error\": \"attempt_id query parameter is required\"\n}"
+            "url": {
+              "raw": "{{baseUrl}}/api/equipment-catalog/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "equipment-catalog",
+                "sync"
+              ]
             },
+            "description": "Admin-only endpoint. Upserts equipment catalog items by object_id and optionally marks missing items within synced submodules as is_eligible=false without deleting historical names."
+          },
+          "response": [
             {
-              "name": "404 Not Found - Attempt Not Found",
-              "status": "Not Found",
-              "code": 404,
+              "name": "200 OK - Catalog Synced",
+              "status": "OK",
+              "code": 200,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"error\": \"Attempt #999 not found\"\n}"
+              "body": "{\n  \"success\": true,\n  \"catalog_version\": \"wap7-v1.0.0\",\n  \"upserted_count\": 2,\n  \"marked_ineligible_count\": 0,\n  \"totals_by_submodule\": [\n    {\n      \"module_id\": 1,\n      \"main_module\": \"Interior\",\n      \"submodule_id\": \"Interior\",\n      \"eligible_count\": 4,\n      \"total_count\": 4\n    }\n  ]\n}"
+            }
+          ]
+        },
+        {
+          "name": "[Auth] Get Equipment Catalog",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/equipment-catalog?module_id=1&submodule_id=Interior&eligible_only=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "equipment-catalog"
+              ],
+              "query": [
+                {
+                  "key": "module_id",
+                  "value": "1"
+                },
+                {
+                  "key": "submodule_id",
+                  "value": "Interior"
+                },
+                {
+                  "key": "eligible_only",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "Authenticated endpoint returning equipment items, active eligible totals per submodule, and latest catalog version metadata."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "8. Module Sessions (Entry Count & Time Tracking)",
+      "description": "Track per-submodule entry counts and closed session durations per (user_id, attempt_id) using ModuleSessionTracker.cs payloads.",
+      "item": [
+        {
+          "name": "[VR] Upsert Module Session Entry",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"entry_id\": \"attempt1-interior-seq1\",\n  \"user_id\": 2,\n  \"attempt_id\": 1,\n  \"module_id\": 1,\n  \"main_module\": \"Interior\",\n  \"sub_module\": \"Interior\",\n  \"entry_sequence\": 1,\n  \"entry_timestamp_utc\": \"2026-12-30T06:00:00.000Z\",\n  \"exit_timestamp_utc\": \"2026-12-30T06:02:15.000Z\",\n  \"duration_seconds\": 135,\n  \"is_open\": false,\n  \"closed_reason\": \"module_switch\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts/module-sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts",
+                "module-sessions"
+              ]
+            },
+            "description": "Idempotently creates or updates a module session entry keyed by entry_id. Rejects negative duration_seconds (400). Protects closed entries from accidental open overwrites."
+          },
+          "response": [
+            {
+              "name": "201 Created - Session Entry Recorded",
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"success\": true,\n  \"created\": true,\n  \"entry\": {\n    \"id\": 1,\n    \"entry_id\": \"attempt1-interior-seq1\",\n    \"user_id\": 2,\n    \"attempt_id\": 1,\n    \"module_id\": 1,\n    \"main_module\": \"Interior\",\n    \"sub_module\": \"Interior\",\n    \"entry_sequence\": 1,\n    \"entry_timestamp_utc\": \"2026-12-30T06:00:00.000Z\",\n    \"exit_timestamp_utc\": \"2026-12-30T06:02:15.000Z\",\n    \"duration_seconds\": 135,\n    \"is_open\": false,\n    \"closed_reason\": \"module_switch\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "[VR / Admin] Get Module Sessions & Aggregated Durations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts/module-sessions?attempt_id={{attemptId}}&user_id={{userId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts",
+                "module-sessions"
+              ],
+              "query": [
+                {
+                  "key": "attempt_id",
+                  "value": "{{attemptId}}"
+                },
+                {
+                  "key": "user_id",
+                  "value": "{{userId}}"
+                }
+              ]
+            },
+            "description": "Returns aggregated entry_count and total_duration_seconds per (main_module, sub_module) from valid closed entries only, plus raw entries. Open or crash_recovered entries without valid closed duration do not contribute fabricated duration."
+          },
+          "response": [
+            {
+              "name": "200 OK - Module Session Summary",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"attempt_id\": 1,\n  \"user_id\": 2,\n  \"modules\": [\n    {\n      \"module_id\": 1,\n      \"main_module\": \"Interior\",\n      \"sub_module\": \"Interior\",\n      \"entry_count\": 1,\n      \"total_duration_seconds\": 135\n    }\n  ],\n  \"entries\": []\n}"
             }
           ]
         }
