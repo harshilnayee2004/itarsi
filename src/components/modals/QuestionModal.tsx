@@ -3,6 +3,7 @@
 import {
   CheckCircle2,
   ClipboardPaste,
+  Eraser,
   HelpCircle,
   Loader2,
   X,
@@ -31,6 +32,51 @@ interface QuestionModalProps {
 }
 
 const OPTION_KEYS: QuestionOptionKey[] = ["A", "B", "C", "D"];
+
+interface FieldClipboardActionsProps {
+  disabled?: boolean;
+  onClear: () => void;
+  onPaste: () => void;
+  clearTitle: string;
+  pasteTitle: string;
+  compact?: boolean;
+}
+
+function FieldClipboardActions({
+  disabled = false,
+  onClear,
+  onPaste,
+  clearTitle,
+  pasteTitle,
+  compact = false,
+}: FieldClipboardActionsProps) {
+  const paddingClass = compact ? "px-2 py-0.5" : "px-2 py-1";
+
+  return (
+    <div className="shrink-0 flex items-center gap-1.5">
+      <button
+        type="button"
+        onClick={onClear}
+        disabled={disabled}
+        className={`inline-flex items-center gap-1 ${paddingClass} rounded border border-[#e2ece5] bg-[#f8faf9] hover:bg-rose-50 hover:border-rose-200 text-[11px] font-medium text-slate-600 hover:text-rose-600 transition-colors disabled:opacity-45 disabled:cursor-not-allowed`}
+        title={clearTitle}
+      >
+        <Eraser size={12} />
+        <span>Clear</span>
+      </button>
+      <button
+        type="button"
+        onClick={onPaste}
+        disabled={disabled}
+        className={`inline-flex items-center gap-1 ${paddingClass} rounded border border-[#e2ece5] bg-[#f8faf9] hover:bg-[#ecfdf5] hover:border-[#a7f3d0] text-[11px] font-medium text-slate-600 hover:text-[#246648] transition-colors disabled:opacity-45 disabled:cursor-not-allowed`}
+        title={pasteTitle}
+      >
+        <ClipboardPaste size={12} />
+        <span>Paste</span>
+      </button>
+    </div>
+  );
+}
 
 export default function QuestionModal({
   isOpen,
@@ -189,15 +235,17 @@ export default function QuestionModal({
               <label className="block text-slate-700 font-semibold">
                 Question Text <span className="text-rose-500">*</span>
               </label>
-              <button
-                type="button"
-                onClick={() => handlePaste((text) => setQuestionText(text))}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#e2ece5] bg-[#f8faf9] hover:bg-[#ecfdf5] hover:border-[#a7f3d0] text-[11px] font-medium text-slate-600 hover:text-[#246648] transition-colors"
-                title="Paste question text from clipboard"
-              >
-                <ClipboardPaste size={12} />
-                <span>Paste</span>
-              </button>
+              <FieldClipboardActions
+                disabled={saving}
+                onClear={() => {
+                  setError(null);
+                  setQuestionText("");
+                }}
+                onPaste={() => handlePaste((text) => setQuestionText(text))}
+                clearTitle="Clear question text"
+                pasteTitle="Paste question text from clipboard"
+                compact
+              />
             </div>
             <textarea
               rows={3}
@@ -252,9 +300,16 @@ export default function QuestionModal({
                       placeholder={`Click Paste to add Option ${key}...`}
                       className="flex-1 bg-transparent px-2 py-1 text-xs text-slate-900 disabled:opacity-100 disabled:cursor-not-allowed"
                     />
-                    <button
-                      type="button"
-                      onClick={() =>
+                    <FieldClipboardActions
+                      disabled={saving}
+                      onClear={() => {
+                        setError(null);
+                        setOptions((prev) => ({
+                          ...prev,
+                          [key]: "",
+                        }));
+                      }}
+                      onPaste={() =>
                         handlePaste((text) =>
                           setOptions((prev) => ({
                             ...prev,
@@ -262,12 +317,9 @@ export default function QuestionModal({
                           })),
                         )
                       }
-                      className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded border border-[#e2ece5] bg-[#f8faf9] hover:bg-[#ecfdf5] hover:border-[#a7f3d0] text-[11px] font-medium text-slate-600 hover:text-[#246648] transition-colors"
-                      title={`Paste Option ${key} from clipboard`}
-                    >
-                      <ClipboardPaste size={12} />
-                      <span>Paste</span>
-                    </button>
+                      clearTitle={`Clear Option ${key}`}
+                      pasteTitle={`Paste Option ${key} from clipboard`}
+                    />
                   </div>
                 );
               })}

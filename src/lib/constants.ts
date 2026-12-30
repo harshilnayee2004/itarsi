@@ -6,6 +6,7 @@ export const MODULE_CATALOG: ModuleInfo[] = [
     key: "interior_module",
     name: "Interior Module",
     permissionField: "interior_module_allowed",
+    // total_objects: undefined, // Optional: fill in once fixed module object count is finalized
     submodules: [
       {
         id: "1-1",
@@ -106,6 +107,35 @@ export const ALL_MODULE_PERMISSION_FIELDS: Array<keyof UserModulePermissions> =
     m.permissionField,
     ...m.submodules.map((s) => s.permissionField),
   ]);
+
+export function getModuleTotalObjects(moduleId: number): number | null {
+  const mod = MODULE_CATALOG.find((m) => m.id === moduleId);
+  return typeof mod?.total_objects === "number" ? mod.total_objects : null;
+}
+
+export function resolveModuleFromCatalog(
+  moduleId?: number | null,
+  moduleNameOrKey?: string | null,
+): ModuleInfo | null {
+  if (typeof moduleId === "number" && Number.isInteger(moduleId) && moduleId > 0) {
+    return MODULE_CATALOG.find((m) => m.id === moduleId) ?? null;
+  }
+  if (moduleNameOrKey && typeof moduleNameOrKey === "string") {
+    const clean = moduleNameOrKey.trim().toLowerCase();
+    if (!clean) return null;
+    return (
+      MODULE_CATALOG.find(
+        (m) =>
+          m.key.toLowerCase() === clean ||
+          m.name.toLowerCase() === clean ||
+          m.key.replace(/_/g, "-") === clean ||
+          m.name.toLowerCase().includes(clean) ||
+          clean.includes(m.name.toLowerCase()),
+      ) ?? null
+    );
+  }
+  return null;
+}
 
 export function buildPermissionsMap(enabled: boolean): UserModulePermissions {
   const perms: UserModulePermissions = {};

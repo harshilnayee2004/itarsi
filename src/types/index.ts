@@ -10,7 +10,36 @@ export interface ModuleInfo {
   key: string;
   name: string;
   permissionField: keyof UserModulePermissions;
+  total_objects?: number;
   submodules: SubModuleInfo[];
+}
+
+export interface ObjectVisit {
+  id: number;
+  attempt_id: number;
+  user_id: number;
+  module_id: number;
+  object_id: string;
+  visited_at: string;
+}
+
+export interface ModuleObjectVisitSummary {
+  module_id: number;
+  module_name: string;
+  visited_count: number;
+  total_objects: number | null;
+  visited_object_ids: string[];
+}
+
+export interface AttemptObjectVisitsSummary {
+  attempt_id: number;
+  module_id: number | null;
+  module_name: string | null;
+  visited_count: number;
+  total_objects: number | null;
+  visited_object_ids: string[];
+  by_module: ModuleObjectVisitSummary[];
+  visits: ObjectVisit[];
 }
 
 export interface UserModulePermissions {
@@ -216,6 +245,8 @@ export interface AttemptSummary {
 
 export type AttemptStatus = "Running" | "Ended" | "Attempting" | "Completed" | "Failed" | "Created" | string;
 
+export type AttemptEndReason = "submitted" | "interrupted" | "timeout";
+
 export interface Attempt {
   id: number;
   user_id: number;
@@ -249,6 +280,11 @@ export interface Attempt {
   started_at: string;
   completed_at?: string | null;
   completedAt?: string | null;
+  last_seen_at?: string | null;
+  lastSeenAt?: string | null;
+  end_reason?: AttemptEndReason | string | null;
+  endReason?: AttemptEndReason | string | null;
+  object_visits?: ModuleObjectVisitSummary[];
   timestamp?: string;
   raw_data?: any;
 }

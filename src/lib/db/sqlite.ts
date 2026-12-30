@@ -2,6 +2,8 @@ import Database from "better-sqlite3";
 import {
   User,
   Attempt,
+  ObjectVisit,
+  AttemptObjectVisitsSummary,
   Question,
   CreateQuestionInput,
   QuestionnaireResult,
@@ -11,16 +13,22 @@ import {
   DatabaseAdapter,
   RawUserRow,
   RawAttemptRow,
+  RawObjectVisitRow,
   RawQuestionRow,
   RawQuestionnaireResultRow,
 } from "./types";
 import {
   mapUserRow,
   mapAttemptRow,
+  mapObjectVisitRow,
+  groupObjectVisitsByModule,
+  buildAttemptObjectVisitsSummary,
   mapQuestionRow,
   mapQuestionnaireResultRow,
   resolveUserPermissions,
   hashPassword,
+  toUtcIsoString,
+  isRunningAttemptStatusValue,
 } from "./utils";
 import { ALL_MODULE_PERMISSION_FIELDS } from "../constants";
 import { DEFAULT_SEED_USERS } from "./seed";
@@ -45,7 +53,11 @@ export class SqliteAdapter implements DatabaseAdapter {
   }
 
   public async init(): Promise<void> {
+    const alreadyOpen = Boolean(this.db);
     this.getDb();
+    if (alreadyOpen) {
+      this.initSchema();
+    }
   }
 
   private initSchema(): void {
@@ -87,7 +99,9 @@ export class SqliteAdapter implements DatabaseAdapter {
         ended_at DATETIME,
         result VARCHAR DEFAULT 'Yet To Attempt',
         steps JSON DEFAULT '[]',
-        attempt_status VARCHAR DEFAULT 'Completed'
+        attempt_status VARCHAR DEFAULT 'Completed',
+        last_seen_at DATETIME DEFAULT NULL,
+        end_reason TEXT DEFAULT NULL
       );
 
       CREATE TABLE IF NOT EXISTS password_reset_otps (
@@ -133,6 +147,19 @@ export class SqliteAdapter implements DatabaseAdapter {
         answers JSON DEFAULT '[]',
         submitted_at DATETIME DEFAULT (datetime('now'))
       );
+
+      CREATE TABLE IF NOT EXISTS object_visits (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        attempt_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        module_id INTEGER NOT NULL,
+        object_id TEXT NOT NULL,
+        visited_at DATETIME NOT NULL,
+        UNIQUE(attempt_id, module_id, object_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_object_visits_attempt_module
+        ON object_visits(attempt_id, module_id);
     `);
 
     // Ensure columns exist on legacy tables
@@ -237,6 +264,22 @@ export class SqliteAdapter implements DatabaseAdapter {
       // Index may already exist
     }
 
+    // Ensure attempts table has last_seen_at and end_reason columns (SQLite lacks ADD COLUMN IF NOT EXISTS)
+    const attemptCols = this.getAttemptColumns();
+    if (!attemptCols.has("last_seen_at")) {
+      this.db.exec(
+        "ALTER TABLE attempts ADD COLUMN last_seen_at DATETIME DEFAULT NULL",
+      );
+    }
+    if (!attemptCols.has("end_reason")) {
+      this.db.exec(
+        "ALTER TABLE attempts ADD COLUMN end_reason TEXT DEFAULT NULL",
+      );
+    }
+    this.db.exec(
+      "CREATE INDEX IF NOT EXISTS idx_attempts_running_last_seen ON attempts(attempt_status, last_seen_at)",
+    );
+
     // Seed if empty
     const countRow = this.db
       .prepare("SELECT COUNT(*) as cnt FROM users")
@@ -267,6 +310,14 @@ export class SqliteAdapter implements DatabaseAdapter {
   private getQuestionColumns(): Set<string> {
     if (!this.db) return new Set();
     const cols = this.db.prepare("PRAGMA table_info(questions)").all() as {
+      name: string;
+    }[];
+    return new Set(cols.map((c) => c.name));
+  }
+
+  private getAttemptColumns(): Set<string> {
+    if (!this.db) return new Set();
+    const cols = this.db.prepare("PRAGMA table_info(attempts)").all() as {
       name: string;
     }[];
     return new Set(cols.map((c) => c.name));
@@ -454,6 +505,7 @@ export class SqliteAdapter implements DatabaseAdapter {
   // --- Attempts CRUD ---
 
   public async getAllAttempts(): Promise<Attempt[]> {
+    this.sweepStaleHeartbeatAttemptsSync();
     const db = this.getDb();
     const rows = db
       .prepare(`
@@ -468,7 +520,24 @@ export class SqliteAdapter implements DatabaseAdapter {
       ORDER BY a.id DESC
     `)
       .all() as RawAttemptRow[];
-    return rows.map(mapAttemptRow);
+
+    const visitRows = db
+      .prepare(`SELECT * FROM object_visits ORDER BY id ASC`)
+      .all() as RawObjectVisitRow[];
+    const visitsByAttempt = new Map<number, ObjectVisit[]>();
+    for (const vr of visitRows) {
+      const mapped = mapObjectVisitRow(vr);
+      const list = visitsByAttempt.get(mapped.attempt_id) ?? [];
+      list.push(mapped);
+      visitsByAttempt.set(mapped.attempt_id, list);
+    }
+
+    return rows.map((row) => {
+      const attempt = mapAttemptRow(row);
+      const attemptVisits = visitsByAttempt.get(attempt.id) ?? [];
+      attempt.object_visits = groupObjectVisitsByModule(attemptVisits);
+      return attempt;
+    });
   }
 
   public async getAttemptById(id: number): Promise<Attempt | null> {
@@ -486,13 +555,22 @@ export class SqliteAdapter implements DatabaseAdapter {
       WHERE a.id = ?
     `)
       .get(id) as RawAttemptRow | undefined;
-    return row ? mapAttemptRow(row) : null;
+    if (!row) return null;
+    const attempt = mapAttemptRow(row);
+    const visitRows = db
+      .prepare(`SELECT * FROM object_visits WHERE attempt_id = ? ORDER BY id ASC`)
+      .all(id) as RawObjectVisitRow[];
+    attempt.object_visits = groupObjectVisitsByModule(
+      visitRows.map(mapObjectVisitRow),
+    );
+    return attempt;
   }
 
   public async getLatestRunningAttempt(
     userId: number,
     moduleId?: number,
   ): Promise<Attempt | null> {
+    this.sweepStaleHeartbeatAttemptsSync();
     const db = this.getDb();
     let query = `
       SELECT 
@@ -505,8 +583,8 @@ export class SqliteAdapter implements DatabaseAdapter {
       LEFT JOIN users u ON a.user_id = u.id
       WHERE a.user_id = ?
         AND (
-          LOWER(COALESCE(a.attempt_status, '')) IN ('running', 'attempting', 'in_progress', 'in progress')
-          OR (a.ended_at IS NULL AND LOWER(COALESCE(a.result, '')) IN ('yet to attempt', 'in progress', 'in_progress'))
+          LOWER(TRIM(COALESCE(a.attempt_status, ''))) IN ('running', 'attempting', 'in_progress', 'in progress')
+          OR (a.ended_at IS NULL AND LOWER(TRIM(COALESCE(a.result, ''))) IN ('yet to attempt', 'in progress', 'in_progress'))
         )
     `;
     const params: any[] = [userId];
@@ -533,8 +611,8 @@ export class SqliteAdapter implements DatabaseAdapter {
         LEFT JOIN users u ON a.user_id = u.id
         WHERE a.user_id = ?
           AND (
-            LOWER(COALESCE(a.attempt_status, '')) IN ('running', 'attempting', 'in_progress', 'in progress')
-            OR (a.ended_at IS NULL AND LOWER(COALESCE(a.result, '')) IN ('yet to attempt', 'in progress', 'in_progress'))
+            LOWER(TRIM(COALESCE(a.attempt_status, ''))) IN ('running', 'attempting', 'in_progress', 'in progress')
+            OR (a.ended_at IS NULL AND LOWER(TRIM(COALESCE(a.result, ''))) IN ('yet to attempt', 'in progress', 'in_progress'))
           )
         ORDER BY a.id DESC LIMIT 1
       `;
@@ -550,18 +628,13 @@ export class SqliteAdapter implements DatabaseAdapter {
     const db = this.getDb();
     const stmt = db.prepare(`
       INSERT INTO attempts (
-        attempt_number, user_id, module_id, started_at, ended_at, result, steps, attempt_status
+        attempt_number, user_id, module_id, started_at, ended_at, result, steps, attempt_status, last_seen_at, end_reason
       ) VALUES (
-        1, @user_id, @module_id, @started_at, @ended_at, @result, @steps, @attempt_status
+        1, @user_id, @module_id, @started_at, @ended_at, @result, @steps, @attempt_status, @last_seen_at, @end_reason
       )
     `);
 
-    const rawStatus = (attemptData.attempt_status || "").trim().toLowerCase();
-    const isRunning =
-      rawStatus === "running" ||
-      rawStatus === "attempting" ||
-      rawStatus === "in_progress" ||
-      rawStatus === "in progress";
+    const isRunning = isRunningAttemptStatusValue(attemptData.attempt_status);
 
     const finalStatus = isRunning
       ? "Running"
@@ -574,11 +647,18 @@ export class SqliteAdapter implements DatabaseAdapter {
         ? "IN PROGRESS"
         : typeof attemptData.score === "number" && attemptData.score >= 60
           ? "PASS"
-          : (typeof attemptData.score === "number" ? "FAIL" : "PASS"));
+          : (typeof attemptData.score === "number" ? "FAIL" : "FAIL"));
 
     const finalEndedAt = isRunning
-      ? (attemptData.completed_at || (attemptData as any).ended_at || null)
-      : (attemptData.completed_at || (attemptData as any).ended_at || new Date().toISOString());
+      ? (toUtcIsoString(attemptData.completed_at || (attemptData as any).ended_at) || null)
+      : (toUtcIsoString(attemptData.completed_at || (attemptData as any).ended_at) || new Date().toISOString());
+
+    const finalLastSeenAt = toUtcIsoString(
+      attemptData.last_seen_at ?? attemptData.lastSeenAt,
+    );
+    const finalEndReason = isRunning
+      ? null
+      : (attemptData.end_reason ?? attemptData.endReason ?? "submitted");
 
     let stepsJson = "";
     if (
@@ -595,6 +675,8 @@ export class SqliteAdapter implements DatabaseAdapter {
         ...attemptData,
         attempt_status: finalStatus,
         result: finalResult,
+        end_reason: finalEndReason,
+        last_seen_at: finalLastSeenAt,
         steps: Array.isArray((attemptData as any).steps)
           ? (attemptData as any).steps
           : undefined,
@@ -614,17 +696,21 @@ export class SqliteAdapter implements DatabaseAdapter {
       stepsJson = JSON.stringify({
         attempt_status: finalStatus,
         result: finalResult,
+        end_reason: finalEndReason,
+        last_seen_at: finalLastSeenAt,
       });
     }
 
     const info = stmt.run({
       user_id: attemptData.user_id,
       module_id: attemptData.module_id,
-      started_at: attemptData.started_at || new Date().toISOString(),
+      started_at: toUtcIsoString(attemptData.started_at) || new Date().toISOString(),
       ended_at: finalEndedAt,
       result: finalResult,
       steps: stepsJson,
       attempt_status: finalStatus,
+      last_seen_at: finalLastSeenAt,
+      end_reason: finalEndReason,
     });
 
     const createdId = Number(info.lastInsertRowid);
@@ -645,15 +731,20 @@ export class SqliteAdapter implements DatabaseAdapter {
     const current = await this.getAttemptById(id);
     if (!current) return null;
 
-    const rawStatus = (updates.attempt_status || "").trim().toLowerCase();
-    const isRunning =
-      rawStatus === "running" ||
-      rawStatus === "attempting" ||
-      rawStatus === "in_progress" ||
-      rawStatus === "in progress";
+    const rawStatusInput = updates.attempt_status || (updates as any).status || "";
+    const rawStatus = String(rawStatusInput).trim().toLowerCase();
+    const isRunning = isRunningAttemptStatusValue(rawStatus);
 
-    const finalStatus = updates.attempt_status
-      ? (isRunning ? "Running" : (rawStatus === "ended" ? "Ended" : updates.attempt_status))
+    const finalStatus = rawStatusInput
+      ? (isRunning
+          ? "Running"
+          : (rawStatus === "ended" || rawStatus === "end"
+              ? "Ended"
+              : rawStatus === "completed"
+                ? "Completed"
+                : rawStatus === "failed"
+                  ? "Failed"
+                  : String(rawStatusInput).trim()))
       : "Ended";
 
     const finalResult =
@@ -666,8 +757,17 @@ export class SqliteAdapter implements DatabaseAdapter {
           : (typeof updates.score === "number" ? "FAIL" : current.result));
 
     const finalEndedAt = isRunning
-      ? (updates.completed_at || (updates as any).ended_at || null)
-      : (updates.completed_at || updates.completedAt || (updates as any).ended_at || new Date().toISOString());
+      ? (toUtcIsoString(updates.completed_at || (updates as any).ended_at) || null)
+      : (toUtcIsoString(updates.completed_at || updates.completedAt || (updates as any).ended_at) || new Date().toISOString());
+
+    const finalLastSeenAt =
+      updates.last_seen_at !== undefined || updates.lastSeenAt !== undefined
+        ? toUtcIsoString(updates.last_seen_at ?? updates.lastSeenAt)
+        : (current.last_seen_at ?? null);
+
+    const finalEndReason = isRunning
+      ? null
+      : (updates.end_reason ?? updates.endReason ?? current.end_reason ?? null);
 
     const mergedPayload: any = {
       ...(current.raw_data || {}),
@@ -675,15 +775,17 @@ export class SqliteAdapter implements DatabaseAdapter {
       attempt_status: finalStatus,
       result: finalResult,
       completed_at: finalEndedAt,
+      last_seen_at: finalLastSeenAt,
+      end_reason: finalEndReason,
     };
 
-    if (updates.summary) {
+    if (updates.summary !== undefined) {
       mergedPayload.summary = updates.summary;
     }
-    if (updates.performance) {
+    if (updates.performance !== undefined) {
       mergedPayload.performance = updates.performance;
     }
-    if (updates.telemetry) {
+    if (updates.telemetry !== undefined) {
       mergedPayload.telemetry = updates.telemetry;
     }
 
@@ -696,33 +798,276 @@ export class SqliteAdapter implements DatabaseAdapter {
         ended_at = @ended_at,
         result = @result,
         steps = @steps,
-        attempt_status = @attempt_status
+        attempt_status = @attempt_status,
+        last_seen_at = @last_seen_at,
+        end_reason = @end_reason
       WHERE id = @id
     `);
 
     stmt.run({
       id,
       module_id: updates.module_id ?? current.module_id,
-      started_at: updates.started_at || current.started_at || new Date().toISOString(),
+      started_at: toUtcIsoString(updates.started_at) || current.started_at || new Date().toISOString(),
       ended_at: finalEndedAt,
       result: finalResult,
       steps: stepsJson,
       attempt_status: finalStatus,
+      last_seen_at: finalLastSeenAt,
+      end_reason: finalEndReason,
     });
 
     return this.getAttemptById(id);
   }
 
+  public async recordAttemptHeartbeat(
+    id: number,
+    seenAtIso?: string,
+  ): Promise<{ updated: boolean; attempt: Attempt | null }> {
+    this.sweepStaleHeartbeatAttemptsSync();
+    const db = this.getDb();
+    const utcNow = toUtcIsoString(seenAtIso) || new Date().toISOString();
+
+    const info = db
+      .prepare(`
+        UPDATE attempts
+        SET last_seen_at = @last_seen_at
+        WHERE id = @id
+          AND (
+            LOWER(TRIM(COALESCE(attempt_status, ''))) IN ('running', 'attempting', 'in_progress', 'in progress')
+            OR (ended_at IS NULL AND LOWER(TRIM(COALESCE(result, ''))) IN ('yet to attempt', 'in progress', 'in_progress'))
+          )
+      `)
+      .run({
+        id,
+        last_seen_at: utcNow,
+      });
+
+    const attempt = await this.getAttemptById(id);
+    return {
+      updated: info.changes > 0,
+      attempt,
+    };
+  }
+
+  private sweepStaleHeartbeatAttemptsSync(
+    maxIdleMs = 2 * 60 * 1000,
+  ): Array<{
+    id: number;
+    oldStatus: string;
+    newStatus: string;
+    lastSeenAt: string;
+  }> {
+    const db = this.getDb();
+    const cutoffMs = Date.now() - maxIdleMs;
+    const nowUtc = new Date().toISOString();
+
+    const candidates = db
+      .prepare(`
+        SELECT id, attempt_status, result, steps, last_seen_at, ended_at
+        FROM attempts
+        WHERE (
+          LOWER(TRIM(COALESCE(attempt_status, ''))) IN ('running', 'attempting', 'in_progress', 'in progress')
+          OR (ended_at IS NULL AND LOWER(TRIM(COALESCE(result, ''))) IN ('yet to attempt', 'in progress', 'in_progress'))
+        )
+        AND last_seen_at IS NOT NULL
+        AND TRIM(CAST(last_seen_at AS TEXT)) != ''
+      `)
+      .all() as Array<{
+      id: number;
+      attempt_status: string | null;
+      result: string | null;
+      steps: string | null;
+      last_seen_at: string | null;
+      ended_at: string | null;
+    }>;
+
+    const endedList: Array<{
+      id: number;
+      oldStatus: string;
+      newStatus: string;
+      lastSeenAt: string;
+    }> = [];
+
+    const updateStmt = db.prepare(`
+      UPDATE attempts SET
+        attempt_status = 'Ended',
+        result = 'FAIL',
+        ended_at = @ended_at,
+        end_reason = 'timeout',
+        steps = @steps
+      WHERE id = @id
+        AND last_seen_at IS NOT NULL
+        AND (
+          LOWER(TRIM(COALESCE(attempt_status, ''))) IN ('running', 'attempting', 'in_progress', 'in progress')
+          OR (ended_at IS NULL AND LOWER(TRIM(COALESCE(result, ''))) IN ('yet to attempt', 'in progress', 'in_progress'))
+        )
+    `);
+
+    for (const row of candidates) {
+      const normalizedSeen = toUtcIsoString(row.last_seen_at);
+      if (!normalizedSeen) continue;
+      const seenMs = Date.parse(normalizedSeen);
+      if (isNaN(seenMs) || seenMs >= cutoffMs) continue;
+
+      let existingPayload: Record<string, any> = {};
+      if (row.steps) {
+        try {
+          const parsed = JSON.parse(row.steps);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            existingPayload = parsed;
+          } else if (Array.isArray(parsed)) {
+            existingPayload = { steps: parsed };
+          }
+        } catch {
+          existingPayload = {};
+        }
+      }
+
+      const nextPayload = {
+        ...existingPayload,
+        attempt_status: "Ended",
+        result: "FAIL",
+        assessment_result: "FAIL",
+        score: 0,
+        totalMarks: 0,
+        percentage: 0,
+        passed: false,
+        assessmentStatus: "FAILED",
+        completed_at: nowUtc,
+        last_seen_at: normalizedSeen,
+        end_reason: "timeout",
+        summary: {
+          ...(existingPayload.summary && typeof existingPayload.summary === "object"
+            ? existingPayload.summary
+            : {}),
+          result: "FAIL",
+          score: 0,
+          is_passed: false,
+        },
+      };
+
+      const res = updateStmt.run({
+        id: row.id,
+        ended_at: nowUtc,
+        steps: JSON.stringify(nextPayload),
+      });
+
+      if (res.changes > 0) {
+        const oldStatus = row.attempt_status || "Running";
+        console.info(
+          `[attempts/timeout-sweep] attemptId=${row.id} oldStatus=${oldStatus} newStatus=Ended endReason=timeout lastSeenAt=${normalizedSeen}`,
+        );
+        endedList.push({
+          id: row.id,
+          oldStatus,
+          newStatus: "Ended",
+          lastSeenAt: normalizedSeen,
+        });
+      }
+    }
+
+    return endedList;
+  }
+
+  public async endStaleHeartbeatAttempts(
+    maxIdleMs = 2 * 60 * 1000,
+  ): Promise<
+    Array<{
+      id: number;
+      oldStatus: string;
+      newStatus: string;
+      lastSeenAt: string;
+    }>
+  > {
+    return this.sweepStaleHeartbeatAttemptsSync(maxIdleMs);
+  }
+
   public async deleteAttempt(id: number): Promise<boolean> {
     const db = this.getDb();
+    db.prepare("DELETE FROM object_visits WHERE attempt_id = ?").run(id);
     const info = db.prepare("DELETE FROM attempts WHERE id = ?").run(id);
     return info.changes > 0;
   }
 
   public async dropAllAttempts(): Promise<boolean> {
     const db = this.getDb();
+    db.prepare("DELETE FROM object_visits").run();
     db.prepare("DELETE FROM attempts").run();
     return true;
+  }
+
+  public async recordObjectVisit(input: {
+    attempt_id: number;
+    user_id: number;
+    module_id: number;
+    object_id: string;
+    visited_at?: string;
+  }): Promise<{
+    inserted: boolean;
+    visit: ObjectVisit;
+    summary: AttemptObjectVisitsSummary;
+  }> {
+    const db = this.getDb();
+    const visitedAt = toUtcIsoString(input.visited_at) || new Date().toISOString();
+
+    const info = db
+      .prepare(`
+        INSERT OR IGNORE INTO object_visits (
+          attempt_id, user_id, module_id, object_id, visited_at
+        ) VALUES (
+          @attempt_id, @user_id, @module_id, @object_id, @visited_at
+        )
+      `)
+      .run({
+        attempt_id: input.attempt_id,
+        user_id: input.user_id,
+        module_id: input.module_id,
+        object_id: input.object_id,
+        visited_at: visitedAt,
+      });
+
+    const row = db
+      .prepare(`
+        SELECT * FROM object_visits
+        WHERE attempt_id = ? AND module_id = ? AND object_id = ?
+        LIMIT 1
+      `)
+      .get(input.attempt_id, input.module_id, input.object_id) as RawObjectVisitRow;
+
+    const visit = mapObjectVisitRow(row);
+    const summary = await this.getObjectVisitsByAttempt(
+      input.attempt_id,
+      input.module_id,
+    );
+
+    return {
+      inserted: info.changes > 0,
+      visit,
+      summary,
+    };
+  }
+
+  public async getObjectVisitsByAttempt(
+    attemptId: number,
+    moduleId?: number,
+  ): Promise<AttemptObjectVisitsSummary> {
+    const db = this.getDb();
+    const rows = (
+      moduleId !== undefined
+        ? db
+            .prepare(
+              `SELECT * FROM object_visits WHERE attempt_id = ? AND module_id = ? ORDER BY id ASC`,
+            )
+            .all(attemptId, moduleId)
+        : db
+            .prepare(
+              `SELECT * FROM object_visits WHERE attempt_id = ? ORDER BY id ASC`,
+            )
+            .all(attemptId)
+    ) as RawObjectVisitRow[];
+
+    const visits = rows.map(mapObjectVisitRow);
+    return buildAttemptObjectVisitsSummary(attemptId, visits, moduleId);
   }
 
   public async checkPasswordResetRateLimit(

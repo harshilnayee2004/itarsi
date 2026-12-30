@@ -1,6 +1,8 @@
 import {
   User,
   Attempt,
+  ObjectVisit,
+  AttemptObjectVisitsSummary,
   Question,
   CreateQuestionInput,
   QuestionnaireResult,
@@ -125,6 +127,28 @@ export async function updateAttempt(
   return adapter.updateAttempt(id, updates);
 }
 
+export async function recordAttemptHeartbeat(
+  id: number,
+  seenAtIso?: string,
+): Promise<{ updated: boolean; attempt: Attempt | null }> {
+  const adapter = getAdapter();
+  return adapter.recordAttemptHeartbeat(id, seenAtIso);
+}
+
+export async function endStaleHeartbeatAttempts(
+  maxIdleMs = 2 * 60 * 1000,
+): Promise<
+  Array<{
+    id: number;
+    oldStatus: string;
+    newStatus: string;
+    lastSeenAt: string;
+  }>
+> {
+  const adapter = getAdapter();
+  return adapter.endStaleHeartbeatAttempts(maxIdleMs);
+}
+
 export async function deleteAttempt(id: number): Promise<boolean> {
   const adapter = getAdapter();
   return adapter.deleteAttempt(id);
@@ -133,6 +157,31 @@ export async function deleteAttempt(id: number): Promise<boolean> {
 export async function dropAllAttempts(): Promise<boolean> {
   const adapter = getAdapter();
   return adapter.dropAllAttempts();
+}
+
+// ----------------- OBJECT VISITS -----------------
+
+export async function recordObjectVisit(input: {
+  attempt_id: number;
+  user_id: number;
+  module_id: number;
+  object_id: string;
+  visited_at?: string;
+}): Promise<{
+  inserted: boolean;
+  visit: ObjectVisit;
+  summary: AttemptObjectVisitsSummary;
+}> {
+  const adapter = getAdapter();
+  return adapter.recordObjectVisit(input);
+}
+
+export async function getObjectVisitsByAttempt(
+  attemptId: number,
+  moduleId?: number,
+): Promise<AttemptObjectVisitsSummary> {
+  const adapter = getAdapter();
+  return adapter.getObjectVisitsByAttempt(attemptId, moduleId);
 }
 
 // ----------------- PASSWORD RESET OTP & TOKENS -----------------

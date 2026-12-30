@@ -3,6 +3,7 @@
 import React from "react";
 import { Attempt } from "@/types";
 import AssessmentPerformanceView from "../attempts/AssessmentPerformanceView";
+import ObjectVisitsSummary from "../attempts/ObjectVisitsSummary";
 import { generateAttemptPdf } from "@/lib/pdfGenerator";
 import { X, Download } from "lucide-react";
 
@@ -108,6 +109,9 @@ export default function AttemptDetailsModal({
               </span>
             </div>
           </div>
+
+          {/* Per-Module Object Visits */}
+          <ObjectVisitsSummary attempt={attempt} />
 
           {/* Assessment Performance View */}
           <AssessmentPerformanceView attempt={attempt} />

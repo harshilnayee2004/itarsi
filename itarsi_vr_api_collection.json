@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "8c6e4f9b-2c4a-4b8d-9e12-7a3f5c8d1b04",
     "name": "Itarsi VR - WAP-7 Simulator & Questionnaire APIs",
-    "description": "Postman Collection for Itarsi VR (Electric Loco Shed, Itarsi — West Central Railway). Includes Authentication, User & Module/Submodule Permissions (1. Interior Module, 2. Exterior Module, 3. Starting Procedure, 4. Node Information, 5. Machine Room), Simulation Attempts, and VR Questionnaire APIs (fetch questions, check answer by question ID, store correct answers out of total) with both success and wrong/error example responses.",
+    "description": "Updated Postman Collection (v2.1) for Itarsi VR (Electric Loco Shed, Itarsi — West Central Railway).\n\nCovers all current API routes:\n1. Authentication (login, session check, logout, admin OTP password reset flow)\n2. Users & Module/Submodule Permissions (5 modules, 9 submodules)\n3. Simulation Attempts (list, create/update, dev drop-all, check running, start, heartbeat, submit, get/update/delete by ID)\n4. Questionnaire (fetch with module/submodule/language filters, admin CRUD with language & submodule_id, bulk Excel/CSV upload, answer check by body or path param)\n5. Questionnaire Results (server-side auto-graded submission with attempt_id & Idempotency-Key support, filtered retrieval, deletion)\n6. Object Visits (per-module unique object click tracking and count retrieval for attempts)\n\nModules Catalog:\n- 1: Interior Module (1-1: Cab Familiarization)\n- 2: Exterior Module (2-1: Top View, 2-2: Right View, 2-3: Front View, 2-4: Under Frame (Bottom View))\n- 3: Starting Procedure (3-1: Starting Procedure)\n- 4: Node Information (4-1: Node Animation Mode)\n- 5: Machine Room (5-1: Machine Room 1, 5-2: Machine Room 2)",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -14,6 +14,36 @@
     {
       "key": "userId",
       "value": "2",
+      "type": "string"
+    },
+    {
+      "key": "userEmail",
+      "value": "user@gmail.com",
+      "type": "string"
+    },
+    {
+      "key": "adminEmail",
+      "value": "admin@gmail.com",
+      "type": "string"
+    },
+    {
+      "key": "resetToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "moduleId",
+      "value": "3",
+      "type": "string"
+    },
+    {
+      "key": "submoduleId",
+      "value": "3-1",
+      "type": "string"
+    },
+    {
+      "key": "language",
+      "value": "en",
       "type": "string"
     },
     {
@@ -30,12 +60,22 @@
       "key": "resultId",
       "value": "1",
       "type": "string"
+    },
+    {
+      "key": "idempotencyKey",
+      "value": "vr-quiz-001",
+      "type": "string"
+    },
+    {
+      "key": "objectId",
+      "value": "pantograph_switch",
+      "type": "string"
     }
   ],
   "item": [
     {
       "name": "1. Authentication",
-      "description": "Endpoints for crew and admin authentication.",
+      "description": "Crew/admin authentication, session check, logout, and admin-only OTP password reset endpoints.",
       "item": [
         {
           "name": "User / Crew Login",
@@ -58,10 +98,16 @@
             },
             "url": {
               "raw": "{{baseUrl}}/api/auth/login",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "login"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
             },
-            "description": "Authenticates a crew member or administrator and returns user profile + module/submodule permissions."
+            "description": "Authenticates a crew member or administrator, updates last_login, sets httpOnly `auth_session` and `user_role` cookies (7 days), and returns the sanitized user profile with all module/submodule permissions."
           },
           "response": [
             {
@@ -69,7 +115,14 @@
               "status": "OK",
               "code": 200,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"success\": true,\n  \"user\": {\n    \"id\": 2,\n    \"email\": \"user@gmail.com\",\n    \"role\": \"crew\",\n    \"status\": true,\n    \"interior_module_allowed\": true,\n    \"cab_familiarization_allowed\": true,\n    \"exterior_module_allowed\": true,\n    \"exterior_top_view_allowed\": true,\n    \"exterior_right_view_allowed\": true,\n    \"exterior_front_view_allowed\": true,\n    \"exterior_under_frame_view_allowed\": true,\n    \"starting_procedure_allowed\": true,\n    \"starting_procedure_mode_allowed\": true,\n    \"node_information_allowed\": true,\n    \"node_animation_mode_allowed\": true,\n    \"machine_room_allowed\": true,\n    \"machine_room_1_allowed\": true,\n    \"machine_room_2_allowed\": true\n  }\n}"
+              "body": "{\n  \"success\": true,\n  \"user\": {\n    \"id\": 2,\n    \"email\": \"user@gmail.com\",\n    \"role\": \"crew\",\n    \"status\": true,\n    \"last_login\": \"2026-12-29T16:11:18.000Z\",\n    \"interior_module_allowed\": true,\n    \"cab_familiarization_allowed\": true,\n    \"exterior_module_allowed\": true,\n    \"exterior_top_view_allowed\": true,\n    \"exterior_right_view_allowed\": true,\n    \"exterior_front_view_allowed\": true,\n    \"exterior_under_frame_view_allowed\": true,\n    \"starting_procedure_allowed\": true,\n    \"starting_procedure_mode_allowed\": true,\n    \"node_information_allowed\": true,\n    \"node_animation_mode_allowed\": true,\n    \"machine_room_allowed\": true,\n    \"machine_room_1_allowed\": true,\n    \"machine_room_2_allowed\": true\n  }\n}"
+            },
+            {
+              "name": "400 Bad Request - Missing Credentials",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Email address is required\"\n}"
             },
             {
               "name": "401 Unauthorized - Wrong Password",
@@ -79,18 +132,60 @@
               "body": "{\n  \"error\": \"Incorrect password. Please check your password and try again.\"\n}"
             },
             {
-              "name": "404 Not Found - User Not Found",
-              "status": "Not Found",
-              "code": 404,
-              "_postman_previewlanguage": "json",
-              "body": "{\n  \"error\": \"Email does not exist. Please check your email address.\"\n}"
-            },
-            {
               "name": "403 Forbidden - Deactivated Account",
               "status": "Forbidden",
               "code": 403,
               "_postman_previewlanguage": "json",
               "body": "{\n  \"error\": \"This user account is deactivated. Please contact an administrator.\"\n}"
+            },
+            {
+              "name": "404 Not Found - User Not Found",
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Email does not exist. Please check your email address.\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Admin Login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"admin\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Authenticates the default seeded administrator account and stores session cookies in Postman's cookie jar."
+          },
+          "response": [
+            {
+              "name": "200 OK - Admin Login Success",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"success\": true,\n  \"user\": {\n    \"id\": 1,\n    \"email\": \"admin@gmail.com\",\n    \"role\": \"admin\",\n    \"status\": true,\n    \"last_login\": \"2026-12-29T16:11:18.000Z\",\n    \"interior_module_allowed\": true,\n    \"cab_familiarization_allowed\": true,\n    \"exterior_module_allowed\": true,\n    \"exterior_top_view_allowed\": true,\n    \"exterior_right_view_allowed\": true,\n    \"exterior_front_view_allowed\": true,\n    \"exterior_under_frame_view_allowed\": true,\n    \"starting_procedure_allowed\": true,\n    \"starting_procedure_mode_allowed\": true,\n    \"node_information_allowed\": true,\n    \"node_animation_mode_allowed\": true,\n    \"machine_room_allowed\": true,\n    \"machine_room_1_allowed\": true,\n    \"machine_room_2_allowed\": true\n  }\n}"
             }
           ]
         },
@@ -101,10 +196,16 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/auth/me",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "me"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me"
+              ]
             },
-            "description": "Verifies the active session cookie and returns the authenticated user."
+            "description": "Verifies the active `auth_session` cookie and returns the authenticated user profile (password omitted)."
           },
           "response": [
             {
@@ -130,9 +231,16 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/auth/logout",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "auth", "logout"]
-            }
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Clears `auth_session`, `user_role`, `auth_token`, and `session` cookies. Both POST and GET are supported."
           },
           "response": [
             {
@@ -141,6 +249,228 @@
               "code": 200,
               "_postman_previewlanguage": "json",
               "body": "{\n  \"success\": true,\n  \"message\": \"Logged out successfully\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "[Admin] Request Password Reset OTP",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/reset-password/request-otp",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "reset-password",
+                "request-otp"
+              ]
+            },
+            "description": "Admin-only password reset Step 1. Generates a 6-digit OTP (stored as SHA-256 hash, 10-minute TTL) and emails it via Nodemailer. Rate-limited to a 60-second cooldown and max 3 requests per 15 minutes."
+          },
+          "response": [
+            {
+              "name": "200 OK - OTP Sent",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"success\": true,\n  \"message\": \"A 6-digit verification code has been dispatched to your email address.\",\n  \"devOnlyLogged\": false\n}"
+            },
+            {
+              "name": "400 Bad Request - Missing Email",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Please provide a valid administrator email address.\"\n}"
+            },
+            {
+              "name": "403 Forbidden - Non-Admin or Deactivated",
+              "status": "Forbidden",
+              "code": 403,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Password reset is restricted to administrator accounts only. Crew members must contact an administrator for assistance.\"\n}"
+            },
+            {
+              "name": "404 Not Found - Account Not Found",
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"No account found matching this email address.\"\n}"
+            },
+            {
+              "name": "429 Too Many Requests - Rate Limited",
+              "status": "Too Many Requests",
+              "code": 429,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Too many requests. Please wait before requesting another verification code.\",\n  \"retryAfter\": 45\n}"
+            }
+          ]
+        },
+        {
+          "name": "[Admin] Verify OTP & Get Reset Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data && data.resetToken) {",
+                  "    pm.collectionVariables.set('resetToken', data.resetToken);",
+                  "  }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"otp\": \"123456\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/reset-password/verify-otp",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "reset-password",
+                "verify-otp"
+              ]
+            },
+            "description": "Admin-only password reset Step 2. Verifies the 6-digit OTP hash and returns a single-use `resetToken` (5-minute TTL). Automatically saves `resetToken` into collection variables on 200 OK."
+          },
+          "response": [
+            {
+              "name": "200 OK - OTP Verified",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"success\": true,\n  \"message\": \"Verification code confirmed.\",\n  \"resetToken\": \"a1b2c3d4e5f6...\"\n}"
+            },
+            {
+              "name": "400 Bad Request - Invalid or Expired OTP",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Invalid or expired verification code.\",\n  \"remainingAttempts\": 2\n}"
+            },
+            {
+              "name": "403 Forbidden - Non-Admin Account",
+              "status": "Forbidden",
+              "code": 403,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Invalid account or unauthorized.\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "[Admin] Confirm Password Reset",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"resetToken\": \"{{resetToken}}\",\n  \"newPassword\": \"StrongAdmin@2026\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/reset-password/confirm",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "reset-password",
+                "confirm"
+              ]
+            },
+            "description": "Admin-only password reset Step 3. Consumes the single-use `resetToken` (alias: `token`) and updates the password with bcrypt.\n\nStrong password policy:\n- Minimum 8 characters\n- At least 1 uppercase letter (A-Z)\n- At least 1 lowercase letter (a-z)\n- At least 1 number (0-9)\n- At least 1 special character\n- Must differ from current password"
+          },
+          "response": [
+            {
+              "name": "200 OK - Password Reset Success",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"success\": true,\n  \"message\": \"Administrator password has been successfully reset. You may now sign in.\"\n}"
+            },
+            {
+              "name": "400 Bad Request - Weak Password",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Password must be at least 8 characters long.\",\n  \"details\": [\n    \"Password must be at least 8 characters long.\"\n  ]\n}"
+            },
+            {
+              "name": "400 Bad Request - Invalid or Expired Token",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Invalid or expired reset session. Reset tokens are single-use and valid for 5 minutes only. Please request a new verification code.\"\n}"
+            },
+            {
+              "name": "400 Bad Request - Reusing Current Password",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"New password cannot be the same as your current password. Please select a different password.\"\n}"
+            },
+            {
+              "name": "403 Forbidden - Non-Admin Account",
+              "status": "Forbidden",
+              "code": 403,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Unauthorized. Password reset is restricted to administrators only.\"\n}"
+            },
+            {
+              "name": "404 Not Found - Account Not Found",
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Account not found.\"\n}"
             }
           ]
         }
@@ -157,8 +487,13 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/users",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "users"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users"
+              ]
             }
           },
           "response": [
@@ -167,7 +502,7 @@
               "status": "OK",
               "code": 200,
               "_postman_previewlanguage": "json",
-              "body": "[\n  {\n    \"id\": 2,\n    \"email\": \"user@gmail.com\",\n    \"role\": \"crew\",\n    \"status\": true,\n    \"interior_module_allowed\": true,\n    \"cab_familiarization_allowed\": true,\n    \"exterior_module_allowed\": true,\n    \"exterior_top_view_allowed\": true,\n    \"exterior_right_view_allowed\": true,\n    \"exterior_front_view_allowed\": true,\n    \"exterior_under_frame_view_allowed\": true,\n    \"starting_procedure_allowed\": true,\n    \"starting_procedure_mode_allowed\": true,\n    \"node_information_allowed\": true,\n    \"node_animation_mode_allowed\": true,\n    \"machine_room_allowed\": true,\n    \"machine_room_1_allowed\": true,\n    \"machine_room_2_allowed\": true\n  }\n]"
+              "body": "[\n  {\n    \"id\": 2,\n    \"email\": \"user@gmail.com\",\n    \"role\": \"crew\",\n    \"status\": true,\n    \"last_login\": \"2026-12-29T15:00:00.000Z\",\n    \"name\": null,\n    \"division\": null,\n    \"designation\": null,\n    \"interior_module_allowed\": true,\n    \"cab_familiarization_allowed\": true,\n    \"exterior_module_allowed\": true,\n    \"exterior_top_view_allowed\": true,\n    \"exterior_right_view_allowed\": true,\n    \"exterior_front_view_allowed\": true,\n    \"exterior_under_frame_view_allowed\": true,\n    \"starting_procedure_allowed\": true,\n    \"starting_procedure_mode_allowed\": true,\n    \"node_information_allowed\": true,\n    \"node_animation_mode_allowed\": true,\n    \"machine_room_allowed\": true,\n    \"machine_room_1_allowed\": true,\n    \"machine_room_2_allowed\": true\n  }\n]"
             }
           ]
         },
@@ -178,8 +513,14 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/users/{{userId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "users", "{{userId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "{{userId}}"
+              ]
             }
           },
           "response": [
@@ -191,18 +532,18 @@
               "body": "{\n  \"id\": 2,\n  \"email\": \"user@gmail.com\",\n  \"role\": \"crew\",\n  \"status\": true,\n  \"interior_module_allowed\": true,\n  \"cab_familiarization_allowed\": true\n}"
             },
             {
-              "name": "404 Not Found - User Does Not Exist",
-              "status": "Not Found",
-              "code": 404,
-              "_postman_previewlanguage": "json",
-              "body": "{\n  \"error\": \"User not found\"\n}"
-            },
-            {
               "name": "400 Bad Request - Invalid User ID",
               "status": "Bad Request",
               "code": 400,
               "_postman_previewlanguage": "json",
               "body": "{\n  \"error\": \"Invalid user ID\"\n}"
+            },
+            {
+              "name": "404 Not Found - User Does Not Exist",
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"User not found\"\n}"
             }
           ]
         },
@@ -227,9 +568,15 @@
             },
             "url": {
               "raw": "{{baseUrl}}/api/users",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "users"]
-            }
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users"
+              ]
+            },
+            "description": "Creates a crew or admin user. When `role` is `\"admin\"`, email format is validated. Duplicate email/Crew IDs return 400."
           },
           "response": [
             {
@@ -245,6 +592,13 @@
               "code": 400,
               "_postman_previewlanguage": "json",
               "body": "{\n  \"error\": \"A user with this email already exists\"\n}"
+            },
+            {
+              "name": "400 Bad Request - Invalid Admin Email Format",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Please provide a valid email format (e.g. name@example.com)\"\n}"
             }
           ]
         },
@@ -269,8 +623,14 @@
             },
             "url": {
               "raw": "{{baseUrl}}/api/users/{{userId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "users", "{{userId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "{{userId}}"
+              ]
             }
           },
           "response": [
@@ -280,6 +640,13 @@
               "code": 200,
               "_postman_previewlanguage": "json",
               "body": "{\n  \"id\": 2,\n  \"email\": \"user@gmail.com\",\n  \"exterior_under_frame_view_allowed\": false,\n  \"machine_room_2_allowed\": false\n}"
+            },
+            {
+              "name": "400 Bad Request - Invalid User ID",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Invalid user ID\"\n}"
             },
             {
               "name": "404 Not Found - User Not Found",
@@ -297,8 +664,14 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/users/{{userId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "users", "{{userId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "{{userId}}"
+              ]
             }
           },
           "response": [
@@ -308,6 +681,13 @@
               "code": 200,
               "_postman_previewlanguage": "json",
               "body": "{\n  \"success\": true\n}"
+            },
+            {
+              "name": "400 Bad Request - Invalid User ID",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Invalid user ID\"\n}"
             },
             {
               "name": "404 Not Found - User Not Found",
@@ -322,7 +702,7 @@
     },
     {
       "name": "3. Simulation Attempts",
-      "description": "Start, query, and submit VR module simulation attempts (Modules 1-5).",
+      "description": "Start, query, submit, update, delete, and (dev-only) drop VR module simulation attempts (Modules 1-5).",
       "item": [
         {
           "name": "Get All Attempts",
@@ -331,8 +711,13 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/attempts",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "attempts"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts"
+              ]
             }
           },
           "response": [
@@ -341,7 +726,78 @@
               "status": "OK",
               "code": 200,
               "_postman_previewlanguage": "json",
-              "body": "[\n  {\n    \"id\": 1,\n    \"user_id\": 2,\n    \"user_email\": \"user@gmail.com\",\n    \"module_id\": 3,\n    \"module_name\": \"Starting Procedure\",\n    \"attempt_status\": \"Ended\",\n    \"result\": \"PASS\",\n    \"score\": 90,\n    \"started_at\": \"2026-12-05T06:00:00.000Z\"\n  }\n]"
+              "body": "[\n  {\n    \"id\": 1,\n    \"user_id\": 2,\n    \"user_email\": \"user@gmail.com\",\n    \"module_id\": 3,\n    \"module_name\": \"Starting Procedure\",\n    \"attempt_status\": \"Ended\",\n    \"assessment_result\": \"PASS\",\n    \"result\": \"PASS\",\n    \"score\": 90,\n    \"totalMarks\": 90,\n    \"maxMarks\": 100,\n    \"percentage\": 90,\n    \"passed\": true,\n    \"started_at\": \"2026-12-29T15:00:00.000Z\",\n    \"completed_at\": \"2026-12-29T15:10:00.000Z\"\n  }\n]"
+            }
+          ]
+        },
+        {
+          "name": "Create or Update Attempt (Direct)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  if (data && data.id) {",
+                  "    pm.collectionVariables.set('attemptId', String(data.id));",
+                  "  }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": 2,\n  \"module_id\": 3,\n  \"module_name\": \"Starting Procedure\",\n  \"score\": 88,\n  \"result\": \"PASS\",\n  \"attempt_status\": \"Ended\",\n  \"mistakes\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts"
+              ]
+            },
+            "description": "Directly creates a new attempt (201) or updates an existing attempt matched by `attempt_id` / latest running attempt for `(user_id, module_id)` (200). Returns 409 if creating a new `Running` attempt while another is already active for the user."
+          },
+          "response": [
+            {
+              "name": "201 Created - Attempt Created",
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"id\": 1,\n  \"user_id\": 2,\n  \"user_email\": \"user@gmail.com\",\n  \"module_id\": 3,\n  \"module_name\": \"Starting Procedure\",\n  \"attempt_status\": \"Ended\",\n  \"assessment_result\": \"PASS\",\n  \"result\": \"PASS\",\n  \"score\": 88,\n  \"passed\": true\n}"
+            },
+            {
+              "name": "200 OK - Existing Attempt Updated",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"message\": \"Attempt #1 updated and marked as Ended\",\n  \"id\": 1,\n  \"user_id\": 2,\n  \"module_id\": 3,\n  \"module_name\": \"Starting Procedure\",\n  \"attempt_status\": \"Ended\",\n  \"result\": \"PASS\",\n  \"score\": 88\n}"
+            },
+            {
+              "name": "409 Conflict - Attempt Already Running",
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"A simulation attempt is already in progress for this user. Please complete or submit the active attempt before starting a new one.\",\n  \"running\": true,\n  \"attempt_id\": 1,\n  \"attempt_status\": \"Running\"\n}"
             }
           ]
         },
@@ -352,17 +808,43 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/attempts/start?user_id={{userId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "attempts", "start"],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts",
+                "start"
+              ],
               "query": [
                 {
                   "key": "user_id",
-                  "value": "{{userId}}"
+                  "value": "{{userId}}",
+                  "description": "Numeric user ID (alias: userId)"
+                },
+                {
+                  "key": "email",
+                  "value": "{{userEmail}}",
+                  "description": "Optional alternative to user_id (aliases: user_email, userEmail)",
+                  "disabled": true
+                },
+                {
+                  "key": "module_id",
+                  "value": "{{moduleId}}",
+                  "description": "Optional module filter (alias: moduleId)",
+                  "disabled": true
                 }
               ]
             }
           },
           "response": [
+            {
+              "name": "200 OK - Running Attempt Found",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"running\": true,\n  \"attempt\": {\n    \"id\": 1,\n    \"user_id\": 2,\n    \"module_id\": 1,\n    \"module_name\": \"Interior Module\",\n    \"attempt_status\": \"Running\",\n    \"result\": \"IN PROGRESS\"\n  }\n}"
+            },
             {
               "name": "200 OK - No Running Attempt",
               "status": "OK",
@@ -381,6 +863,22 @@
         },
         {
           "name": "Start Attempt (by module_id or module_name)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  if (data && (data.attempt_id || data.id)) {",
+                  "    pm.collectionVariables.set('attemptId', String(data.attempt_id || data.id));",
+                  "  }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [
@@ -391,7 +889,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"user_id\": 2,\n  \"module_id\": 1,\n  \"module_name\": \"Interior Module\"\n}",
+              "raw": "{\n  \"user_id\": 2,\n  \"module_id\": 3,\n  \"module_name\": \"Starting Procedure\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -400,10 +898,16 @@
             },
             "url": {
               "raw": "{{baseUrl}}/api/attempts/start",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "attempts", "start"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts",
+                "start"
+              ]
             },
-            "description": "Starts a running attempt. Supports module_id (1=Interior Module, 2=Exterior Module, 3=Starting Procedure, 4=Node Information, 5=Machine Room) or module_name / submodule name (e.g. 'Cab Familiarization')."
+            "description": "Starts a running attempt. Accepts `user_id` or `user_email`, and `module_id` (1-5) or `module_name` / submodule name (e.g. 'Cab Familiarization'). Updates user's `last_login`. Automatically saves `attemptId` into collection variables on 201 Created."
           },
           "response": [
             {
@@ -411,14 +915,14 @@
               "status": "Created",
               "code": 201,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"message\": \"Attempt started successfully\",\n  \"attempt_id\": 1,\n  \"id\": 1,\n  \"status\": \"Running\",\n  \"attempt\": {\n    \"id\": 1,\n    \"user_id\": 2,\n    \"user_email\": \"user@gmail.com\",\n    \"module_id\": 1,\n    \"module_name\": \"Interior Module\",\n    \"attempt_status\": \"Running\",\n    \"result\": \"IN PROGRESS\"\n  }\n}"
+              "body": "{\n  \"message\": \"Attempt started successfully\",\n  \"attempt_id\": 1,\n  \"id\": 1,\n  \"status\": \"Running\",\n  \"attempt\": {\n    \"id\": 1,\n    \"user_id\": 2,\n    \"user_email\": \"user@gmail.com\",\n    \"module_id\": 3,\n    \"module_name\": \"Starting Procedure\",\n    \"attempt_status\": \"Running\",\n    \"result\": \"IN PROGRESS\"\n  }\n}"
             },
             {
-              "name": "409 Conflict - Attempt Already Running",
-              "status": "Conflict",
-              "code": 409,
+              "name": "400 Bad Request - Missing Module or User",
+              "status": "Bad Request",
+              "code": 400,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"error\": \"A simulation attempt is already in progress for this user. Please complete or submit the active attempt before starting a new one.\",\n  \"running\": true,\n  \"attempt_id\": 1,\n  \"attempt_status\": \"Running\"\n}"
+              "body": "{\n  \"error\": \"Module ID or module name is required to start an attempt\"\n}"
             },
             {
               "name": "404 Not Found - Invalid Module",
@@ -426,6 +930,13 @@
               "code": 404,
               "_postman_previewlanguage": "json",
               "body": "{\n  \"error\": \"Module with ID 99 not found in catalog\"\n}"
+            },
+            {
+              "name": "409 Conflict - Attempt Already Running",
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"A simulation attempt is already in progress for this user. Please complete or submit the active attempt before starting a new one.\",\n  \"running\": true,\n  \"attempt_id\": 1,\n  \"attempt_status\": \"Running\"\n}"
             }
           ]
         },
@@ -450,17 +961,31 @@
             },
             "url": {
               "raw": "{{baseUrl}}/api/attempts/submit",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "attempts", "submit"]
-            }
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts",
+                "submit"
+              ]
+            },
+            "description": "Completes an existing running attempt matched by `attempt_id` or latest running attempt for `(user_id, module_id)` (200), or creates a new completed attempt if none is running (201)."
           },
           "response": [
             {
-              "name": "200 OK / 201 Created - Attempt Submitted",
+              "name": "200 OK - Running Attempt Submitted",
               "status": "OK",
               "code": 200,
               "_postman_previewlanguage": "json",
               "body": "{\n  \"message\": \"Attempt #1 successfully ended and submitted\",\n  \"id\": 1,\n  \"user_id\": 2,\n  \"module_id\": 3,\n  \"module_name\": \"Starting Procedure\",\n  \"attempt_status\": \"Ended\",\n  \"result\": \"PASS\",\n  \"score\": 90\n}"
+            },
+            {
+              "name": "201 Created - New Attempt Submitted",
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"message\": \"Attempt submitted successfully\",\n  \"id\": 2,\n  \"user_id\": 2,\n  \"module_id\": 3,\n  \"module_name\": \"Starting Procedure\",\n  \"attempt_status\": \"Ended\",\n  \"result\": \"PASS\",\n  \"score\": 90\n}"
             },
             {
               "name": "400 Bad Request - Missing User ID/Email",
@@ -485,8 +1010,14 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/attempts/{{attemptId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "attempts", "{{attemptId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts",
+                "{{attemptId}}"
+              ]
             }
           },
           "response": [
@@ -498,11 +1029,74 @@
               "body": "{\n  \"id\": 1,\n  \"user_id\": 2,\n  \"module_id\": 3,\n  \"module_name\": \"Starting Procedure\",\n  \"score\": 90,\n  \"result\": \"PASS\"\n}"
             },
             {
+              "name": "400 Bad Request - Invalid Attempt ID",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Invalid attempt ID\"\n}"
+            },
+            {
               "name": "404 Not Found - Attempt Not Found",
               "status": "Not Found",
               "code": 404,
               "_postman_previewlanguage": "json",
               "body": "{\n  \"error\": \"Attempt not found\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Update Attempt by ID",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"score\": 95,\n  \"result\": \"PASS\",\n  \"attempt_status\": \"Ended\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts/{{attemptId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts",
+                "{{attemptId}}"
+              ]
+            },
+            "description": "Partially updates an attempt record by ID. Both PATCH and PUT methods are supported."
+          },
+          "response": [
+            {
+              "name": "200 OK - Attempt Updated",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"id\": 1,\n  \"user_id\": 2,\n  \"module_id\": 3,\n  \"module_name\": \"Starting Procedure\",\n  \"attempt_status\": \"Ended\",\n  \"score\": 95,\n  \"result\": \"PASS\"\n}"
+            },
+            {
+              "name": "400 Bad Request - Invalid Attempt ID",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Invalid attempt ID\"\n}"
+            },
+            {
+              "name": "404 Not Found - Attempt Not Found",
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Attempt not found or update failed\"\n}"
             }
           ]
         },
@@ -513,8 +1107,14 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/attempts/{{attemptId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "attempts", "{{attemptId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts",
+                "{{attemptId}}"
+              ]
             }
           },
           "response": [
@@ -526,11 +1126,129 @@
               "body": "{\n  \"success\": true\n}"
             },
             {
+              "name": "400 Bad Request - Invalid Attempt ID",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Invalid attempt ID\"\n}"
+            },
+            {
               "name": "404 Not Found - Attempt Not Found",
               "status": "Not Found",
               "code": 404,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"error\": \"Attempt not found\"\n}"
+              "body": "{\n  \"error\": \"Attempt not found or delete failed\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "[Dev Only] Drop All Attempts",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"admin\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts"
+              ]
+            },
+            "description": "Development-only endpoint (`NODE_ENV=development`) that deletes all attempt records. Requires an authenticated admin session cookie (or admin `email`) and valid admin `password`."
+          },
+          "response": [
+            {
+              "name": "200 OK - All Attempts Dropped",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"success\": true,\n  \"message\": \"All attempt records have been successfully dropped.\"\n}"
+            },
+            {
+              "name": "400 Bad Request - Missing Password",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Admin password is required to drop all attempts.\"\n}"
+            },
+            {
+              "name": "401 Unauthorized - Wrong Password or No Session",
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Incorrect admin password. Authorization failed.\"\n}"
+            },
+            {
+              "name": "403 Forbidden - Not Development Mode",
+              "status": "Forbidden",
+              "code": 403,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Dropping all attempts is only allowed in development mode (NODE_ENV=development).\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Attempt Heartbeat (Keep-Alive)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"attempt_id\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts/heartbeat",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts",
+                "heartbeat"
+              ]
+            },
+            "description": "Updates last_seen_at for a running attempt. Call every 30s; attempts without a heartbeat for >2 minutes are timed out automatically."
+          },
+          "response": [
+            {
+              "name": "200 OK - Heartbeat Recorded",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"success\": true,\n  \"attempt_id\": 1,\n  \"attempt_status\": \"Running\",\n  \"last_seen_at\": \"2026-12-30T06:00:00.000Z\"\n}"
+            },
+            {
+              "name": "409 Conflict - Attempt Already Ended",
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"success\": false,\n  \"ended\": true,\n  \"attempt_id\": 1,\n  \"attempt_status\": \"Ended\",\n  \"end_reason\": \"timeout\",\n  \"message\": \"Attempt #1 has already ended (Ended)\"\n}"
             }
           ]
         }
@@ -538,7 +1256,7 @@
     },
     {
       "name": "4. Questionnaire (Questions & Answer Check)",
-      "description": "Admin CRUD for unlimited 4-option questions and VR endpoints to fetch questions and check answers by question ID.",
+      "description": "Admin CRUD (with language & submodule_id), bulk Excel/CSV upload, and VR endpoints to fetch questions and check answers by question ID.",
       "item": [
         {
           "name": "[VR] Fetch Active Questions (Omits Correct Answer)",
@@ -547,10 +1265,15 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/questions",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "questions"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "questions"
+              ]
             },
-            "description": "Used by the VR application to fetch all active questions with 4 options. Does not expose correct_option."
+            "description": "Used by the VR application to fetch all active questions with 4 options, language (`en` | `hi`), `module_id`, and `submodule_id`. Omits `correct_option`."
           },
           "response": [
             {
@@ -558,7 +1281,7 @@
               "status": "OK",
               "code": 200,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"total\": 1,\n  \"questions\": [\n    {\n      \"id\": 1,\n      \"question_text\": \"Which switch closes the VCB (DJ) after Node 550 in WAP-7?\",\n      \"option_a\": \"ZPT Switch\",\n      \"option_b\": \"BLDJ Switch\",\n      \"option_c\": \"BL Key\",\n      \"option_d\": \"Reverser\",\n      \"options\": [\n        { \"key\": \"A\", \"text\": \"ZPT Switch\" },\n        { \"key\": \"B\", \"text\": \"BLDJ Switch\" },\n        { \"key\": \"C\", \"text\": \"BL Key\" },\n        { \"key\": \"D\", \"text\": \"Reverser\" }\n      ],\n      \"module_id\": 3,\n      \"is_active\": true,\n      \"created_at\": \"2026-12-05T06:00:00.000Z\",\n      \"updated_at\": \"2026-12-05T06:00:00.000Z\"\n    }\n  ]\n}"
+              "body": "{\n  \"total\": 1,\n  \"questions\": [\n    {\n      \"id\": 1,\n      \"question_text\": \"Which switch closes the VCB (DJ) after Node 550 in WAP-7?\",\n      \"option_a\": \"ZPT Switch\",\n      \"option_b\": \"BLDJ Switch\",\n      \"option_c\": \"BL Key\",\n      \"option_d\": \"Reverser\",\n      \"options\": [\n        { \"key\": \"A\", \"text\": \"ZPT Switch\" },\n        { \"key\": \"B\", \"text\": \"BLDJ Switch\" },\n        { \"key\": \"C\", \"text\": \"BL Key\" },\n        { \"key\": \"D\", \"text\": \"Reverser\" }\n      ],\n      \"language\": \"en\",\n      \"module_id\": 3,\n      \"submodule_id\": \"3-1\",\n      \"is_active\": true,\n      \"created_at\": \"2026-12-29T15:00:00.000Z\",\n      \"updated_at\": \"2026-12-29T15:00:00.000Z\"\n    }\n  ]\n}"
             },
             {
               "name": "400 Bad Request - Invalid module_id Filter",
@@ -570,18 +1293,35 @@
           ]
         },
         {
-          "name": "[VR] Fetch Active Questions Filtered by Module",
+          "name": "[VR] Fetch Questions Filtered by Module, Submodule & Language",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/questions?module_id=3",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "questions"],
+              "raw": "{{baseUrl}}/api/questions?module_id={{moduleId}}&language={{language}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "questions"
+              ],
               "query": [
                 {
                   "key": "module_id",
-                  "value": "3"
+                  "value": "{{moduleId}}",
+                  "description": "Positive integer (1-5)"
+                },
+                {
+                  "key": "language",
+                  "value": "{{language}}",
+                  "description": "en or hi"
+                },
+                {
+                  "key": "submodule_id",
+                  "value": "{{submoduleId}}",
+                  "description": "Optional submodule ID (e.g. 1-1, 2-1..2-4, 3-1, 4-1, 5-1..5-2)",
+                  "disabled": true
                 }
               ]
             }
@@ -592,7 +1332,14 @@
               "status": "OK",
               "code": 200,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"total\": 1,\n  \"questions\": [\n    {\n      \"id\": 1,\n      \"question_text\": \"Which switch closes the VCB (DJ) after Node 550 in WAP-7?\",\n      \"option_a\": \"ZPT Switch\",\n      \"option_b\": \"BLDJ Switch\",\n      \"option_c\": \"BL Key\",\n      \"option_d\": \"Reverser\",\n      \"options\": [\n        { \"key\": \"A\", \"text\": \"ZPT Switch\" },\n        { \"key\": \"B\", \"text\": \"BLDJ Switch\" },\n        { \"key\": \"C\", \"text\": \"BL Key\" },\n        { \"key\": \"D\", \"text\": \"Reverser\" }\n      ],\n      \"module_id\": 3,\n      \"is_active\": true\n    }\n  ]\n}"
+              "body": "{\n  \"total\": 1,\n  \"questions\": [\n    {\n      \"id\": 1,\n      \"question_text\": \"Which switch closes the VCB (DJ) after Node 550 in WAP-7?\",\n      \"option_a\": \"ZPT Switch\",\n      \"option_b\": \"BLDJ Switch\",\n      \"option_c\": \"BL Key\",\n      \"option_d\": \"Reverser\",\n      \"options\": [\n        { \"key\": \"A\", \"text\": \"ZPT Switch\" },\n        { \"key\": \"B\", \"text\": \"BLDJ Switch\" },\n        { \"key\": \"C\", \"text\": \"BL Key\" },\n        { \"key\": \"D\", \"text\": \"Reverser\" }\n      ],\n      \"language\": \"en\",\n      \"module_id\": 3,\n      \"submodule_id\": \"3-1\",\n      \"is_active\": true,\n      \"created_at\": \"2026-12-29T15:00:00.000Z\",\n      \"updated_at\": \"2026-12-29T15:00:00.000Z\"\n    }\n  ]\n}"
+            },
+            {
+              "name": "400 Bad Request - Invalid language",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"language must be 'en' or 'hi'\"\n}"
             },
             {
               "name": "400 Bad Request - Invalid module_id",
@@ -610,19 +1357,27 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/questions?include_inactive=true&include_answer=true",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "questions"],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "questions"
+              ],
               "query": [
                 {
                   "key": "include_inactive",
-                  "value": "true"
+                  "value": "true",
+                  "description": "Aliases: all=true, admin=true"
                 },
                 {
                   "key": "include_answer",
-                  "value": "true"
+                  "value": "true",
+                  "description": "Alias: admin=true"
                 }
               ]
-            }
+            },
+            "description": "Returns all questions (active + inactive) including `correct_option`. Shorthand `?admin=true` enables both flags."
           },
           "response": [
             {
@@ -630,12 +1385,28 @@
               "status": "OK",
               "code": 200,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"total\": 1,\n  \"questions\": [\n    {\n      \"id\": 1,\n      \"question_text\": \"Which switch closes the VCB (DJ) after Node 550 in WAP-7?\",\n      \"option_a\": \"ZPT Switch\",\n      \"option_b\": \"BLDJ Switch\",\n      \"option_c\": \"BL Key\",\n      \"option_d\": \"Reverser\",\n      \"correct_option\": \"B\",\n      \"module_id\": 3,\n      \"is_active\": true\n    }\n  ]\n}"
+              "body": "{\n  \"total\": 1,\n  \"questions\": [\n    {\n      \"id\": 1,\n      \"question_text\": \"Which switch closes the VCB (DJ) after Node 550 in WAP-7?\",\n      \"option_a\": \"ZPT Switch\",\n      \"option_b\": \"BLDJ Switch\",\n      \"option_c\": \"BL Key\",\n      \"option_d\": \"Reverser\",\n      \"options\": [\n        { \"key\": \"A\", \"text\": \"ZPT Switch\" },\n        { \"key\": \"B\", \"text\": \"BLDJ Switch\" },\n        { \"key\": \"C\", \"text\": \"BL Key\" },\n        { \"key\": \"D\", \"text\": \"Reverser\" }\n      ],\n      \"language\": \"en\",\n      \"module_id\": 3,\n      \"submodule_id\": \"3-1\",\n      \"is_active\": true,\n      \"correct_option\": \"B\",\n      \"created_at\": \"2026-12-29T15:00:00.000Z\",\n      \"updated_at\": \"2026-12-29T15:00:00.000Z\"\n    }\n  ]\n}"
             }
           ]
         },
         {
           "name": "[Admin] Create Question (4 Options, 1 Correct)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  if (data && data.question && data.question.id) {",
+                  "    pm.collectionVariables.set('questionId', String(data.question.id));",
+                  "  }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [
@@ -646,7 +1417,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"question_text\": \"Which switch closes the VCB (DJ) after Node 550 in WAP-7?\",\n  \"option_a\": \"ZPT Switch\",\n  \"option_b\": \"BLDJ Switch\",\n  \"option_c\": \"BL Key\",\n  \"option_d\": \"Reverser\",\n  \"correct_option\": \"B\",\n  \"module_id\": 3,\n  \"is_active\": true\n}",
+              "raw": "{\n  \"question_text\": \"Which switch closes the VCB (DJ) after Node 550 in WAP-7?\",\n  \"option_a\": \"ZPT Switch\",\n  \"option_b\": \"BLDJ Switch\",\n  \"option_c\": \"BL Key\",\n  \"option_d\": \"Reverser\",\n  \"correct_option\": \"B\",\n  \"language\": \"en\",\n  \"module_id\": 3,\n  \"submodule_id\": \"3-1\",\n  \"is_active\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -655,9 +1426,15 @@
             },
             "url": {
               "raw": "{{baseUrl}}/api/questions",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "questions"]
-            }
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "questions"
+              ]
+            },
+            "description": "Creates a 4-option question. Also supports `options` as an array/object, `lang` alias (`en` | `hi`), and `correct_answer` alias. Automatically saves `questionId` into collection variables on 201 Created."
           },
           "response": [
             {
@@ -665,7 +1442,7 @@
               "status": "Created",
               "code": 201,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"message\": \"Question created successfully\",\n  \"question\": {\n    \"id\": 1,\n    \"question_text\": \"Which switch closes the VCB (DJ) after Node 550 in WAP-7?\",\n    \"option_a\": \"ZPT Switch\",\n    \"option_b\": \"BLDJ Switch\",\n    \"option_c\": \"BL Key\",\n    \"option_d\": \"Reverser\",\n    \"correct_option\": \"B\",\n    \"module_id\": 3,\n    \"is_active\": true\n  }\n}"
+              "body": "{\n  \"message\": \"Question created successfully\",\n  \"question\": {\n    \"id\": 1,\n    \"question_text\": \"Which switch closes the VCB (DJ) after Node 550 in WAP-7?\",\n    \"option_a\": \"ZPT Switch\",\n    \"option_b\": \"BLDJ Switch\",\n    \"option_c\": \"BL Key\",\n    \"option_d\": \"Reverser\",\n    \"options\": [\n      { \"key\": \"A\", \"text\": \"ZPT Switch\" },\n      { \"key\": \"B\", \"text\": \"BLDJ Switch\" },\n      { \"key\": \"C\", \"text\": \"BL Key\" },\n      { \"key\": \"D\", \"text\": \"Reverser\" }\n    ],\n    \"language\": \"en\",\n    \"module_id\": 3,\n    \"submodule_id\": \"3-1\",\n    \"is_active\": true,\n    \"correct_option\": \"B\",\n    \"created_at\": \"2026-12-29T15:00:00.000Z\",\n    \"updated_at\": \"2026-12-29T15:00:00.000Z\"\n  }\n}"
             },
             {
               "name": "400 Bad Request - Missing Options",
@@ -684,14 +1461,93 @@
           ]
         },
         {
+          "name": "[Admin] Bulk Upload Questions (Excel / CSV)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "",
+                  "description": "Excel/CSV file (.xlsx, .xls, .xlsm, .xlsb, .ods, or .csv). Sheet names containing interior, exterior, starting, node, or machine auto-map to module_id 1-5."
+                },
+                {
+                  "key": "is_active",
+                  "value": "true",
+                  "type": "text",
+                  "description": "Optional ('true' or 'false'; default 'true')"
+                },
+                {
+                  "key": "dry_run",
+                  "value": "false",
+                  "type": "text",
+                  "description": "Optional ('true' to validate without saving; returns 200 OK)"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/questions/upload",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "questions",
+                "upload"
+              ]
+            },
+            "description": "Bulk imports English questions from a multipart Excel/CSV upload. Required columns: Question (or question_text), OPTION A, OPTION B, OPTION C, OPTION D, CORRECT (or CORRECT OPTION / ANSWER). `is_active` and `dry_run` may also be passed as query parameters."
+          },
+          "response": [
+            {
+              "name": "201 Created - Questions Imported",
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"message\": \"Successfully imported 12 question(s).\",\n  \"dry_run\": false,\n  \"summary\": {\n    \"sheets_processed\": 2,\n    \"created_count\": 12,\n    \"skipped_empty_count\": 1,\n    \"error_count\": 0\n  },\n  \"by_sheet\": {\n    \"Starting Procedure\": {\n      \"module_id\": 3,\n      \"created\": 12,\n      \"skipped_empty\": 1,\n      \"errors\": 0\n    }\n  },\n  \"errors\": [],\n  \"questions\": [\n    {\n      \"id\": 10,\n      \"question_text\": \"Sample question\",\n      \"option_a\": \"A\",\n      \"option_b\": \"B\",\n      \"option_c\": \"C\",\n      \"option_d\": \"D\",\n      \"correct_option\": \"B\",\n      \"language\": \"en\",\n      \"module_id\": 3,\n      \"submodule_id\": null,\n      \"is_active\": true\n    }\n  ]\n}"
+            },
+            {
+              "name": "200 OK - Dry Run Complete",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"message\": \"Dry run complete: 12 question(s) ready to import.\",\n  \"dry_run\": true,\n  \"summary\": {\n    \"sheets_processed\": 2,\n    \"created_count\": 12,\n    \"skipped_empty_count\": 1,\n    \"error_count\": 0\n  },\n  \"by_sheet\": {},\n  \"errors\": [],\n  \"questions\": []\n}"
+            },
+            {
+              "name": "400 Bad Request - Missing or Unsupported File",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"No Excel file provided. Use form field 'file'.\"\n}"
+            }
+          ]
+        },
+        {
           "name": "Get Question by ID",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/questions/{{questionId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "questions", "{{questionId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "questions",
+                "{{questionId}}"
+              ],
+              "query": [
+                {
+                  "key": "include_answer",
+                  "value": "true",
+                  "description": "Optional: set true (or admin=true) to include correct_option",
+                  "disabled": true
+                }
+              ]
             }
           },
           "response": [
@@ -700,14 +1556,7 @@
               "status": "OK",
               "code": 200,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"id\": 1,\n  \"question_text\": \"Which switch closes the VCB (DJ) after Node 550 in WAP-7?\",\n  \"option_a\": \"ZPT Switch\",\n  \"option_b\": \"BLDJ Switch\",\n  \"option_c\": \"BL Key\",\n  \"option_d\": \"Reverser\",\n  \"options\": [\n    { \"key\": \"A\", \"text\": \"ZPT Switch\" },\n    { \"key\": \"B\", \"text\": \"BLDJ Switch\" },\n    { \"key\": \"C\", \"text\": \"BL Key\" },\n    { \"key\": \"D\", \"text\": \"Reverser\" }\n  ],\n  \"module_id\": 3,\n  \"is_active\": true\n}"
-            },
-            {
-              "name": "404 Not Found - Question Not Found",
-              "status": "Not Found",
-              "code": 404,
-              "_postman_previewlanguage": "json",
-              "body": "{\n  \"error\": \"Question not found\"\n}"
+              "body": "{\n  \"id\": 1,\n  \"question_text\": \"Which switch closes the VCB (DJ) after Node 550 in WAP-7?\",\n  \"option_a\": \"ZPT Switch\",\n  \"option_b\": \"BLDJ Switch\",\n  \"option_c\": \"BL Key\",\n  \"option_d\": \"Reverser\",\n  \"options\": [\n    { \"key\": \"A\", \"text\": \"ZPT Switch\" },\n    { \"key\": \"B\", \"text\": \"BLDJ Switch\" },\n    { \"key\": \"C\", \"text\": \"BL Key\" },\n    { \"key\": \"D\", \"text\": \"Reverser\" }\n  ],\n  \"language\": \"en\",\n  \"module_id\": 3,\n  \"submodule_id\": \"3-1\",\n  \"is_active\": true,\n  \"created_at\": \"2026-12-29T15:00:00.000Z\",\n  \"updated_at\": \"2026-12-29T15:00:00.000Z\"\n}"
             },
             {
               "name": "400 Bad Request - Invalid Question ID",
@@ -715,6 +1564,13 @@
               "code": 400,
               "_postman_previewlanguage": "json",
               "body": "{\n  \"error\": \"Invalid question ID\"\n}"
+            },
+            {
+              "name": "404 Not Found - Question Not Found",
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Question not found\"\n}"
             }
           ]
         },
@@ -730,7 +1586,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"question_text\": \"Which switch is used to close DJ after Node 550 in WAP-7?\",\n  \"correct_option\": \"B\",\n  \"is_active\": true\n}",
+              "raw": "{\n  \"question_text\": \"Which switch is used to close DJ after Node 550 in WAP-7?\",\n  \"correct_option\": \"B\",\n  \"language\": \"en\",\n  \"submodule_id\": \"3-1\",\n  \"is_active\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -739,9 +1595,16 @@
             },
             "url": {
               "raw": "{{baseUrl}}/api/questions/{{questionId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "questions", "{{questionId}}"]
-            }
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "questions",
+                "{{questionId}}"
+              ]
+            },
+            "description": "Partially updates a question by ID. Both PATCH and PUT methods are supported."
           },
           "response": [
             {
@@ -749,7 +1612,14 @@
               "status": "OK",
               "code": 200,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"message\": \"Question updated successfully\",\n  \"question\": {\n    \"id\": 1,\n    \"question_text\": \"Which switch is used to close DJ after Node 550 in WAP-7?\",\n    \"correct_option\": \"B\",\n    \"is_active\": true\n  }\n}"
+              "body": "{\n  \"message\": \"Question updated successfully\",\n  \"question\": {\n    \"id\": 1,\n    \"question_text\": \"Which switch is used to close DJ after Node 550 in WAP-7?\",\n    \"correct_option\": \"B\",\n    \"language\": \"en\",\n    \"module_id\": 3,\n    \"submodule_id\": \"3-1\",\n    \"is_active\": true\n  }\n}"
+            },
+            {
+              "name": "400 Bad Request - Invalid Payload",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"correct_option must be one of 'A', 'B', 'C', or 'D'\"\n}"
             },
             {
               "name": "404 Not Found - Question Not Found",
@@ -767,8 +1637,14 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/questions/{{questionId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "questions", "{{questionId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "questions",
+                "{{questionId}}"
+              ]
             }
           },
           "response": [
@@ -778,6 +1654,13 @@
               "code": 200,
               "_postman_previewlanguage": "json",
               "body": "{\n  \"success\": true,\n  \"message\": \"Question deleted successfully\"\n}"
+            },
+            {
+              "name": "400 Bad Request - Invalid Question ID",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Invalid question ID\"\n}"
             },
             {
               "name": "404 Not Found - Question Not Found",
@@ -809,10 +1692,16 @@
             },
             "url": {
               "raw": "{{baseUrl}}/api/questions/check",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "questions", "check"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "questions",
+                "check"
+              ]
             },
-            "description": "Validates the user's selected option ('A', 'B', 'C', or 'D') against the question ID and returns is_correct + correct_option."
+            "description": "Validates the user's selected option ('A', 'B', 'C', or 'D') against `question_id` (aliases: `questionId`, `id`; option aliases: `selectedOption`, `answer`, `option`) and returns `is_correct` + `correct_option`."
           },
           "response": [
             {
@@ -866,8 +1755,15 @@
             },
             "url": {
               "raw": "{{baseUrl}}/api/questions/{{questionId}}/check",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "questions", "{{questionId}}", "check"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "questions",
+                "{{questionId}}",
+                "check"
+              ]
             }
           },
           "response": [
@@ -904,22 +1800,43 @@
       ]
     },
     {
-      "name": "5. Questionnaire Results (Score Storage)",
-      "description": "Store and retrieve user questionnaire scores (correct answers out of total).",
+      "name": "5. Questionnaire Results (Server-Side Auto-Graded)",
+      "description": "Submit questionnaire answers (always graded server-side; supports optional attempt_id and Idempotency-Key deduplication), query results by user/module, and delete results.",
       "item": [
         {
-          "name": "[VR] Store Questionnaire Score (Explicit Counts)",
+          "name": "[VR] Submit Questionnaire Answers (Auto-Graded)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  if (data && data.id) {",
+                  "    pm.collectionVariables.set('resultId', String(data.id));",
+                  "  }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "description": "Optional deduplication key (aliases: X-Idempotency-Key header, idempotency_key/idempotencyKey body)"
               }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"user_id\": 2,\n  \"module_id\": 3,\n  \"correct_answers\": 8,\n  \"total_questions\": 10,\n  \"answers\": [\n    { \"question_id\": 1, \"selected_option\": \"B\" }\n  ]\n}",
+              "raw": "{\n  \"user_id\": 2,\n  \"module_id\": 3,\n  \"attempt_id\": 1,\n  \"answers\": [\n    { \"question_id\": 1, \"selected_option\": \"B\" },\n    { \"question_id\": 2, \"selected_option\": \"A\" }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -928,75 +1845,66 @@
             },
             "url": {
               "raw": "{{baseUrl}}/api/questionnaire/results",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "questionnaire", "results"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "questionnaire",
+                "results"
+              ]
             },
-            "description": "Stores correct_answers out of total_questions for a user (accepts user_id or user_email)."
+            "description": "Requires a non-empty `answers` array (explicit `correct_answers`/`total_questions` are no longer accepted). Grades every answer server-side against active DB questions, rejects duplicate `question_id` entries or module mismatches, computes PASS/FAIL at >= 60%, and deduplicates by `Idempotency-Key` or `attempt_id` (returning 200 OK with `duplicate: true`). Accepts `user_id` or `user_email`. `attempt_id` and `module_id` are optional; if `attempt_id` is supplied without `module_id`, the attempt's `module_id` is inferred."
           },
           "response": [
             {
-              "name": "201 Created - Result Stored",
+              "name": "201 Created - Result Graded & Stored",
               "status": "Created",
               "code": 201,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"message\": \"Questionnaire result stored successfully\",\n  \"id\": 1,\n  \"user_id\": 2,\n  \"user_email\": \"user@gmail.com\",\n  \"module_id\": 3,\n  \"correct_answers\": 8,\n  \"total_questions\": 10,\n  \"score_percentage\": 80,\n  \"answers\": [\n    {\n      \"question_id\": 1,\n      \"selected_option\": \"B\",\n      \"correct_option\": \"B\",\n      \"is_correct\": true\n    }\n  ],\n  \"submitted_at\": \"2026-12-05T06:00:00.000Z\"\n}"
+              "body": "{\n  \"message\": \"Questionnaire result stored successfully\",\n  \"duplicate\": false,\n  \"result\": {\n    \"id\": 1,\n    \"user_id\": 2,\n    \"user_email\": \"user@gmail.com\",\n    \"user_name\": null,\n    \"module_id\": 3,\n    \"attempt_id\": 1,\n    \"idempotency_key\": \"vr-quiz-001\",\n    \"correct_answers\": 2,\n    \"total_questions\": 2,\n    \"score_percentage\": 100,\n    \"incorrect_answers\": 0,\n    \"percentage\": 100,\n    \"passed\": true,\n    \"status\": \"PASS\",\n    \"answers\": [\n      {\n        \"question_id\": 1,\n        \"selected_option\": \"B\",\n        \"correct_option\": \"B\",\n        \"is_correct\": true\n      },\n      {\n        \"question_id\": 2,\n        \"selected_option\": \"A\",\n        \"correct_option\": \"A\",\n        \"is_correct\": true\n      }\n    ],\n    \"submitted_at\": \"2026-12-29T16:11:18.000Z\"\n  },\n  \"id\": 1,\n  \"user_id\": 2,\n  \"user_email\": \"user@gmail.com\",\n  \"module_id\": 3,\n  \"attempt_id\": 1,\n  \"idempotency_key\": \"vr-quiz-001\",\n  \"correct_answers\": 2,\n  \"total_questions\": 2,\n  \"score_percentage\": 100,\n  \"incorrect_answers\": 0,\n  \"percentage\": 100,\n  \"passed\": true,\n  \"status\": \"PASS\",\n  \"answers\": [\n    {\n      \"question_id\": 1,\n      \"selected_option\": \"B\",\n      \"correct_option\": \"B\",\n      \"is_correct\": true\n    },\n    {\n      \"question_id\": 2,\n      \"selected_option\": \"A\",\n      \"correct_option\": \"A\",\n      \"is_correct\": true\n    }\n  ],\n  \"submitted_at\": \"2026-12-29T16:11:18.000Z\"\n}"
             },
             {
-              "name": "400 Bad Request - Invalid Counts",
+              "name": "200 OK - Duplicate Submission (Idempotent)",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"message\": \"Duplicate submission detected; returning existing questionnaire result\",\n  \"duplicate\": true,\n  \"id\": 1,\n  \"user_id\": 2,\n  \"user_email\": \"user@gmail.com\",\n  \"module_id\": 3,\n  \"attempt_id\": 1,\n  \"idempotency_key\": \"vr-quiz-001\",\n  \"correct_answers\": 2,\n  \"total_questions\": 2,\n  \"score_percentage\": 100,\n  \"incorrect_answers\": 0,\n  \"percentage\": 100,\n  \"passed\": true,\n  \"status\": \"PASS\"\n}"
+            },
+            {
+              "name": "400 Bad Request - Empty or Missing Answers",
               "status": "Bad Request",
               "code": 400,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"error\": \"total_questions must be > 0 and correct_answers must be between 0 and total_questions\"\n}"
+              "body": "{\n  \"error\": \"answers must be a non-empty array\"\n}"
             },
             {
-              "name": "404 Not Found - User Not Found",
+              "name": "400 Bad Request - Duplicate Question ID",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Duplicate question_id 1 in answers\"\n}"
+            },
+            {
+              "name": "400 Bad Request - Module Mismatch / Inactive Question",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Question #1 belongs to module 2, not module 3\"\n}"
+            },
+            {
+              "name": "404 Not Found - User / Attempt / Question Not Found",
               "status": "Not Found",
               "code": 404,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"error\": \"User with ID 999 not found\"\n}"
-            }
-          ]
-        },
-        {
-          "name": "[VR] Store Questionnaire Score (Auto-Graded from Answers)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"user_email\": \"user@gmail.com\",\n  \"answers\": [\n    { \"question_id\": 1, \"selected_option\": \"B\" },\n    { \"question_id\": 2, \"selected_option\": \"A\" }\n  ]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/questionnaire/results",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "questionnaire", "results"]
-            },
-            "description": "When correct_answers/total_questions are omitted, the backend grades the answers array against the database and stores the score."
-          },
-          "response": [
-            {
-              "name": "201 Created - Auto-Graded Result Stored",
-              "status": "Created",
-              "code": 201,
-              "_postman_previewlanguage": "json",
-              "body": "{\n  \"message\": \"Questionnaire result stored successfully\",\n  \"id\": 2,\n  \"user_id\": 2,\n  \"user_email\": \"user@gmail.com\",\n  \"module_id\": null,\n  \"correct_answers\": 1,\n  \"total_questions\": 2,\n  \"score_percentage\": 50,\n  \"answers\": [\n    { \"question_id\": 1, \"selected_option\": \"B\", \"correct_option\": \"B\", \"is_correct\": true },\n    { \"question_id\": 2, \"selected_option\": \"A\", \"correct_option\": \"C\", \"is_correct\": false }\n  ]\n}"
+              "body": "{\n  \"error\": \"Question with ID 999 not found\"\n}"
             },
             {
-              "name": "400 Bad Request - Missing Answers & Counts",
-              "status": "Bad Request",
-              "code": 400,
+              "name": "409 Conflict - Idempotency Key Used by Another User",
+              "status": "Conflict",
+              "code": 409,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"error\": \"Provide correct_answers and total_questions (or an answers array)\"\n}"
+              "body": "{\n  \"error\": \"Idempotency key already used by another user\"\n}"
             }
           ]
         },
@@ -1007,8 +1915,14 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/questionnaire/results",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "questionnaire", "results"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "questionnaire",
+                "results"
+              ]
             }
           },
           "response": [
@@ -1017,34 +1931,47 @@
               "status": "OK",
               "code": 200,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"total\": 1,\n  \"results\": [\n    {\n      \"id\": 1,\n      \"user_id\": 2,\n      \"user_email\": \"user@gmail.com\",\n      \"correct_answers\": 8,\n      \"total_questions\": 10,\n      \"score_percentage\": 80,\n      \"submitted_at\": \"2026-12-05T06:00:00.000Z\"\n    }\n  ]\n}"
+              "body": "{\n  \"total\": 1,\n  \"results\": [\n    {\n      \"id\": 1,\n      \"user_id\": 2,\n      \"user_email\": \"user@gmail.com\",\n      \"user_name\": null,\n      \"module_id\": 3,\n      \"attempt_id\": 1,\n      \"idempotency_key\": \"vr-quiz-001\",\n      \"correct_answers\": 2,\n      \"total_questions\": 2,\n      \"score_percentage\": 100,\n      \"answers\": [\n        {\n          \"question_id\": 1,\n          \"selected_option\": \"B\",\n          \"correct_option\": \"B\",\n          \"is_correct\": true\n        }\n      ],\n      \"submitted_at\": \"2026-12-29T16:11:18.000Z\"\n    }\n  ]\n}"
             }
           ]
         },
         {
-          "name": "Get Questionnaire Results by User ID",
+          "name": "Get Questionnaire Results by User / Module",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/questionnaire/results?user_id={{userId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "questionnaire", "results"],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "questionnaire",
+                "results"
+              ],
               "query": [
                 {
                   "key": "user_id",
-                  "value": "{{userId}}"
+                  "value": "{{userId}}",
+                  "description": "Positive integer"
+                },
+                {
+                  "key": "module_id",
+                  "value": "{{moduleId}}",
+                  "description": "Optional positive integer (1-5)",
+                  "disabled": true
                 }
               ]
             }
           },
           "response": [
             {
-              "name": "200 OK - User Results",
+              "name": "200 OK - Filtered Results",
               "status": "OK",
               "code": 200,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"total\": 1,\n  \"results\": [\n    {\n      \"id\": 1,\n      \"user_id\": 2,\n      \"user_email\": \"user@gmail.com\",\n      \"correct_answers\": 8,\n      \"total_questions\": 10,\n      \"score_percentage\": 80\n    }\n  ]\n}"
+              "body": "{\n  \"total\": 1,\n  \"results\": [\n    {\n      \"id\": 1,\n      \"user_id\": 2,\n      \"user_email\": \"user@gmail.com\",\n      \"module_id\": 3,\n      \"attempt_id\": 1,\n      \"correct_answers\": 2,\n      \"total_questions\": 2,\n      \"score_percentage\": 100,\n      \"submitted_at\": \"2026-12-29T16:11:18.000Z\"\n    }\n  ]\n}"
             },
             {
               "name": "400 Bad Request - Invalid user_id",
@@ -1052,6 +1979,13 @@
               "code": 400,
               "_postman_previewlanguage": "json",
               "body": "{\n  \"error\": \"user_id must be a positive integer\"\n}"
+            },
+            {
+              "name": "400 Bad Request - Invalid module_id",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"module_id must be a positive integer\"\n}"
             }
           ]
         },
@@ -1062,8 +1996,14 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/questionnaire/results?id={{resultId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "questionnaire", "results"],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "questionnaire",
+                "results"
+              ],
               "query": [
                 {
                   "key": "id",
@@ -1081,11 +2021,146 @@
               "body": "{\n  \"success\": true\n}"
             },
             {
+              "name": "400 Bad Request - Invalid ID",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Valid numeric id query parameter is required\"\n}"
+            },
+            {
               "name": "404 Not Found - Result Not Found",
               "status": "Not Found",
               "code": 404,
               "_postman_previewlanguage": "json",
               "body": "{\n  \"error\": \"Questionnaire result not found\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "6. Object Visits (Per-Module Tracking)",
+      "description": "Record unique VR object clicks per module during a running attempt and retrieve visited counts & object IDs.",
+      "item": [
+        {
+          "name": "[VR] Record Object Visit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"attempt_id\": 1,\n  \"module_id\": 1,\n  \"object_id\": \"pantograph_switch\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts/object-visits",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts",
+                "object-visits"
+              ]
+            },
+            "description": "Records a unique object click for (attempt_id, module_id, object_id). Repeated clicks on the same object in the same module during the same attempt are idempotent (counted once). Rejects visits after the attempt has ended."
+          },
+          "response": [
+            {
+              "name": "201 Created - First Visit Recorded",
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"success\": true,\n  \"duplicate\": false,\n  \"visit\": {\n    \"id\": 1,\n    \"attempt_id\": 1,\n    \"user_id\": 2,\n    \"module_id\": 1,\n    \"object_id\": \"pantograph_switch\",\n    \"visited_at\": \"2026-12-30T06:00:00.000Z\"\n  },\n  \"attempt_id\": 1,\n  \"module_id\": 1,\n  \"module_name\": \"Interior Module\",\n  \"visited_count\": 1,\n  \"total_objects\": null,\n  \"visited_object_ids\": [\n    \"pantograph_switch\"\n  ]\n}"
+            },
+            {
+              "name": "200 OK - Duplicate Click (Count Unchanged)",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"success\": true,\n  \"duplicate\": true,\n  \"visit\": {\n    \"id\": 1,\n    \"attempt_id\": 1,\n    \"user_id\": 2,\n    \"module_id\": 1,\n    \"object_id\": \"pantograph_switch\",\n    \"visited_at\": \"2026-12-30T06:00:00.000Z\"\n  },\n  \"attempt_id\": 1,\n  \"module_id\": 1,\n  \"module_name\": \"Interior Module\",\n  \"visited_count\": 1,\n  \"total_objects\": null,\n  \"visited_object_ids\": [\n    \"pantograph_switch\"\n  ]\n}"
+            },
+            {
+              "name": "400 Bad Request - Invalid Module ID",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"module_id must be a positive integer\"\n}"
+            },
+            {
+              "name": "404 Not Found - Module Not In Catalog",
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Module with ID 99 not found in catalog\"\n}"
+            },
+            {
+              "name": "409 Conflict - Attempt Already Ended",
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Cannot record object visit: attempt #1 has already ended (Ended)\",\n  \"attempt_id\": 1,\n  \"attempt_status\": \"Ended\",\n  \"end_reason\": \"submitted\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "[VR] Get Object Visits for Attempt",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/attempts/object-visits?attempt_id={{attemptId}}&module_id={{moduleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "attempts",
+                "object-visits"
+              ],
+              "query": [
+                {
+                  "key": "attempt_id",
+                  "value": "{{attemptId}}"
+                },
+                {
+                  "key": "module_id",
+                  "value": "{{moduleId}}"
+                }
+              ]
+            },
+            "description": "Returns unique visited object count, optional total_objects (null until configured in constants.ts), visited_object_ids, and per-module breakdown (by_module). Omit module_id to retrieve all modules for the attempt."
+          },
+          "response": [
+            {
+              "name": "200 OK - Object Visits Summary",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"attempt_id\": 1,\n  \"module_id\": 1,\n  \"module_name\": \"Interior Module\",\n  \"visited_count\": 2,\n  \"total_objects\": null,\n  \"visited_object_ids\": [\n    \"pantograph_switch\",\n    \"bldj_handle\"\n  ],\n  \"by_module\": [\n    {\n      \"module_id\": 1,\n      \"module_name\": \"Interior Module\",\n      \"visited_count\": 2,\n      \"total_objects\": null,\n      \"visited_object_ids\": [\n        \"pantograph_switch\",\n        \"bldj_handle\"\n      ]\n    }\n  ],\n  \"visits\": [\n    {\n      \"id\": 1,\n      \"attempt_id\": 1,\n      \"user_id\": 2,\n      \"module_id\": 1,\n      \"object_id\": \"pantograph_switch\",\n      \"visited_at\": \"2026-12-30T06:00:00.000Z\"\n    },\n    {\n      \"id\": 2,\n      \"attempt_id\": 1,\n      \"user_id\": 2,\n      \"module_id\": 1,\n      \"object_id\": \"bldj_handle\",\n      \"visited_at\": \"2026-12-30T06:00:10.000Z\"\n    }\n  ],\n  \"attempt_status\": \"Running\"\n}"
+            },
+            {
+              "name": "400 Bad Request - Missing attempt_id",
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"attempt_id query parameter is required\"\n}"
+            },
+            {
+              "name": "404 Not Found - Attempt Not Found",
+              "status": "Not Found",
+              "code": 404,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Attempt #999 not found\"\n}"
             }
           ]
         }

@@ -5,15 +5,23 @@ import {
   Attempt,
   Mistake,
   AttemptSummary,
+  ObjectVisit,
+  ModuleObjectVisitSummary,
+  AttemptObjectVisitsSummary,
   Question,
   QuestionOptionKey,
   QuestionnaireResult,
   QuestionnaireAnswerRecord,
 } from "@/types";
-import { MODULE_CATALOG, MODULE_ID_TO_NAME } from "../constants";
+import {
+  MODULE_CATALOG,
+  MODULE_ID_TO_NAME,
+  getModuleTotalObjects,
+} from "../constants";
 import {
   RawUserRow,
   RawAttemptRow,
+  RawObjectVisitRow,
   RawQuestionRow,
   RawQuestionnaireResultRow,
 } from "./types";
@@ -39,6 +47,53 @@ export function verifyPassword(
 
 export function hashPassword(plainPassword: string): string {
   return bcrypt.hashSync(plainPassword, 12);
+}
+
+export function toUtcIsoString(
+  val?: string | Date | null,
+): string | null {
+  if (!val) return null;
+  if (val instanceof Date) {
+    return isNaN(val.getTime()) ? null : val.toISOString();
+  }
+  const str = String(val).trim();
+  if (
+    !str ||
+    str.toLowerCase() === "null" ||
+    str.toLowerCase() === "undefined"
+  ) {
+    return null;
+  }
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(str)) {
+    const normalized = str.replace(" ", "T") + "Z";
+    const parsed = new Date(normalized);
+    return isNaN(parsed.getTime()) ? null : parsed.toISOString();
+  }
+  const d = new Date(str);
+  return isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+export function isRunningAttemptStatusValue(status?: string | null): boolean {
+  const normalized = (status || "").trim().toLowerCase();
+  return (
+    normalized === "running" ||
+    normalized === "attempting" ||
+    normalized === "in_progress" ||
+    normalized === "in progress"
+  );
+}
+
+export function maskEmailForLog(email?: string | null): string {
+  if (!email) return "none";
+  const trimmed = String(email).trim();
+  if (!trimmed) return "none";
+  const atIdx = trimmed.indexOf("@");
+  if (atIdx <= 0) {
+    return `${trimmed.slice(0, 2)}***`;
+  }
+  const local = trimmed.slice(0, atIdx);
+  const domain = trimmed.slice(atIdx + 1);
+  return `${local.slice(0, 2)}***@${domain}`;
 }
 
 export function formatToIsoString(
@@ -163,10 +218,7 @@ export function mapAttemptRow(row: RawAttemptRow): Attempt {
   ).trim();
 
   const isRunningStatus =
-    rawStatus.toLowerCase() === "running" ||
-    rawStatus.toLowerCase() === "attempting" ||
-    rawStatus.toLowerCase() === "in_progress" ||
-    rawStatus.toLowerCase() === "in progress" ||
+    isRunningAttemptStatusValue(rawStatus) ||
     (!row.ended_at && !row.completed_at && rawRes === "IN PROGRESS");
 
   const isPass = !isRunningStatus && (rawRes === "PASS" || rawRes === "PASSED");
@@ -300,6 +352,15 @@ export function mapAttemptRow(row: RawAttemptRow): Attempt {
         ? (typeof (row as any).telemetry === "string" ? JSON.parse((row as any).telemetry) : (row as any).telemetry)
         : undefined);
 
+  const lastSeenAtStr =
+    toUtcIsoString(row.last_seen_at) ||
+    (isObjectPayload ? toUtcIsoString(parsedSteps.last_seen_at || parsedSteps.lastSeenAt) : null);
+
+  const endReasonVal =
+    row.end_reason ||
+    (isObjectPayload ? parsedSteps.end_reason || parsedSteps.endReason : null) ||
+    null;
+
   return {
     id: Number(row.id),
     user_id: Number(row.user_id),
@@ -360,6 +421,10 @@ export function mapAttemptRow(row: RawAttemptRow): Attempt {
     started_at: startedAtStr,
     completed_at: completedAtStr,
     completedAt: completedAtStr,
+    last_seen_at: lastSeenAtStr,
+    lastSeenAt: lastSeenAtStr,
+    end_reason: endReasonVal,
+    endReason: endReasonVal,
     timestamp: startedAtStr,
     raw_data: isObjectPayload ? parsedSteps : undefined,
   };
@@ -444,5 +509,70 @@ export function mapQuestionnaireResultRow(
     answers,
     submitted_at:
       formatToIsoString(row.submitted_at) || new Date().toISOString(),
+  };
+}
+
+export function mapObjectVisitRow(row: RawObjectVisitRow): ObjectVisit {
+  return {
+    id: Number(row.id),
+    attempt_id: Number(row.attempt_id),
+    user_id: Number(row.user_id),
+    module_id: Number(row.module_id),
+    object_id: String(row.object_id),
+    visited_at:
+      toUtcIsoString(row.visited_at) || new Date().toISOString(),
+  };
+}
+
+export function groupObjectVisitsByModule(
+  visits: ObjectVisit[],
+): ModuleObjectVisitSummary[] {
+  const byMod = new Map<number, string[]>();
+  for (const v of visits) {
+    const list = byMod.get(v.module_id) ?? [];
+    if (!list.includes(v.object_id)) {
+      list.push(v.object_id);
+    }
+    byMod.set(v.module_id, list);
+  }
+
+  return Array.from(byMod.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([modId, objectIds]) => ({
+      module_id: modId,
+      module_name: MODULE_ID_TO_NAME[modId] || `Module ${modId}`,
+      visited_count: objectIds.length,
+      total_objects: getModuleTotalObjects(modId),
+      visited_object_ids: objectIds,
+    }));
+}
+
+export function buildAttemptObjectVisitsSummary(
+  attemptId: number,
+  visits: ObjectVisit[],
+  filterModuleId?: number,
+): AttemptObjectVisitsSummary {
+  const filteredVisits =
+    filterModuleId !== undefined
+      ? visits.filter((v) => v.module_id === filterModuleId)
+      : visits;
+  const byModule = groupObjectVisitsByModule(filteredVisits);
+  const visitedIds = filteredVisits.map((v) => v.object_id);
+
+  return {
+    attempt_id: attemptId,
+    module_id: filterModuleId ?? null,
+    module_name:
+      filterModuleId !== undefined
+        ? MODULE_ID_TO_NAME[filterModuleId] || `Module ${filterModuleId}`
+        : null,
+    visited_count: visitedIds.length,
+    total_objects:
+      filterModuleId !== undefined
+        ? getModuleTotalObjects(filterModuleId)
+        : null,
+    visited_object_ids: visitedIds,
+    by_module: byModule,
+    visits: filteredVisits,
   };
 }

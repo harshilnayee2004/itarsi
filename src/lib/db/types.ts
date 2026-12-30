@@ -1,6 +1,8 @@
 import {
   User,
   Attempt,
+  ObjectVisit,
+  AttemptObjectVisitsSummary,
   Question,
   CreateQuestionInput,
   QuestionnaireResult,
@@ -62,6 +64,8 @@ export interface RawAttemptRow {
   started_at: string | Date;
   ended_at?: string | Date | null;
   completed_at?: string | Date | null;
+  last_seen_at?: string | Date | null;
+  end_reason?: string | null;
 }
 
 export interface DatabaseAdapter {
@@ -84,8 +88,37 @@ export interface DatabaseAdapter {
     id: number,
     updates: Partial<Attempt>,
   ): Promise<Attempt | null>;
+  recordAttemptHeartbeat(
+    id: number,
+    seenAtIso?: string,
+  ): Promise<{ updated: boolean; attempt: Attempt | null }>;
+  endStaleHeartbeatAttempts(
+    maxIdleMs?: number,
+  ): Promise<
+    Array<{
+      id: number;
+      oldStatus: string;
+      newStatus: string;
+      lastSeenAt: string;
+    }>
+  >;
   deleteAttempt(id: number): Promise<boolean>;
   dropAllAttempts(): Promise<boolean>;
+  recordObjectVisit(input: {
+    attempt_id: number;
+    user_id: number;
+    module_id: number;
+    object_id: string;
+    visited_at?: string;
+  }): Promise<{
+    inserted: boolean;
+    visit: ObjectVisit;
+    summary: AttemptObjectVisitsSummary;
+  }>;
+  getObjectVisitsByAttempt(
+    attemptId: number,
+    moduleId?: number,
+  ): Promise<AttemptObjectVisitsSummary>;
   checkPasswordResetRateLimit(
     email: string,
   ): Promise<{ allowed: boolean; retryAfterSeconds?: number; reason?: string }>;
@@ -163,4 +196,13 @@ export interface RawQuestionnaireResultRow {
   score_percentage: number;
   answers?: string | any | null;
   submitted_at: string | Date;
+}
+
+export interface RawObjectVisitRow {
+  id: number;
+  attempt_id: number;
+  user_id: number;
+  module_id: number;
+  object_id: string;
+  visited_at: string | Date;
 }

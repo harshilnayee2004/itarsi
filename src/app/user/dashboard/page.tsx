@@ -5,6 +5,10 @@ import UserLayout from "@/components/layout/UserLayout";
 import ModuleBarChart from "@/components/dashboard/ModuleBarChart";
 import PassFailPieChart from "@/components/dashboard/PassFailPieChart";
 import AttemptDetailsModal from "@/components/modals/AttemptDetailsModal";
+import {
+  formatObjectsVisitedLabel,
+  getDisplayObjectVisits,
+} from "@/components/attempts/ObjectVisitsSummary";
 import { useAppStore } from "@/lib/store";
 import { Attempt, QuestionnaireResult } from "@/types";
 import { Timer, CheckCircle2, XCircle, Activity, Eye, Trophy } from "lucide-react";
@@ -260,6 +264,7 @@ export default function UserDashboardPage() {
                   <th>Attempt Status</th>
                   <th>Result</th>
                   <th>Score</th>
+                  <th>Objects Visited</th>
                   <th>Date & Time</th>
                   <th className="text-right">Action</th>
                 </tr>
@@ -269,14 +274,16 @@ export default function UserDashboardPage() {
                 userStats.recent_attempts.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={7}
+                      colSpan={8}
                       className="text-center py-8 text-xs text-slate-400"
                     >
                       No attempts recorded yet.
                     </td>
                   </tr>
                 ) : (
-                  userStats.recent_attempts.map((attempt) => (
+                  userStats.recent_attempts.map((attempt) => {
+                    const visitEntries = getDisplayObjectVisits(attempt);
+                    return (
                     <tr key={attempt.id}>
                       <td className="font-mono text-slate-400 text-xs">
                         #{attempt.id}
@@ -298,6 +305,20 @@ export default function UserDashboardPage() {
                         )}
                       </td>
                       <td>{getScorePill(attempt.score ?? 0)}</td>
+                      <td>
+                        <div className="space-y-0.5">
+                          {visitEntries.map((entry) => (
+                            <div
+                              key={entry.module_id}
+                              className="text-[11px] font-mono text-slate-700"
+                            >
+                              {visitEntries.length > 1
+                                ? `${entry.module_name}: ${formatObjectsVisitedLabel(entry)}`
+                                : formatObjectsVisitedLabel(entry)}
+                            </div>
+                          ))}
+                        </div>
+                      </td>
                       <td
                         className="text-xs text-slate-500"
                         suppressHydrationWarning
@@ -318,7 +339,8 @@ export default function UserDashboardPage() {
                         </button>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
