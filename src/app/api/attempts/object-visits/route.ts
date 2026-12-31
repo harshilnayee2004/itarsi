@@ -19,6 +19,7 @@ import {
   getObjectVisitsByAttempt,
   recordObjectVisit,
 } from "@/lib/db";
+import { extractVisitedObjectsFromPayload } from "@/lib/objectVisitIngest";
 
 export async function GET(request: Request) {
   const ROUTE = "GET /api/attempts/object-visits";
@@ -58,7 +59,8 @@ export async function GET(request: Request) {
     }
 
     if (authUser.role !== "admin" && attempt.user_id !== authUser.id) {
-      const msg = "Forbidden: you can only access your own attempt object visits";
+      const msg =
+        "Forbidden: you can only access your own attempt object visits";
       logAttemptEvent(ROUTE, {
         httpStatus: 403,
         attemptId,
@@ -127,26 +129,31 @@ export async function POST(request: Request) {
     );
     if (parseErr || !body) return parseErr!;
 
-    const rawObjectId =
-      typeof body.object_id === "string"
-        ? body.object_id.trim()
-        : typeof body.objectId === "string"
-          ? body.objectId.trim()
-          : "";
+    const extractedVisits = extractVisitedObjectsFromPayload(body);
 
-    if (!rawObjectId) {
+    if (extractedVisits.length === 0) {
       const msg = "object_id is required and must be a non-empty string";
       logAttemptEvent(ROUTE, { httpStatus: 400, error: msg });
       return NextResponse.json({ error: msg }, { status: 400 });
     }
 
+    const firstVisit = extractedVisits[0];
     const rawModuleId = body.module_id ?? body.moduleId;
     const rawModuleName = body.module_name ?? body.moduleName;
     const rawSubmodule =
-      body.submodule_id ?? body.submoduleId ?? body.sub_module ?? body.subModule;
+      body.submodule_id ??
+      body.submoduleId ??
+      body.sub_module_id ??
+      body.sub_module ??
+      body.subModule ??
+      firstVisit.submodule_id;
 
     let resolvedModule = null;
-    if (rawModuleId !== undefined && rawModuleId !== null && rawModuleId !== "") {
+    if (
+      rawModuleId !== undefined &&
+      rawModuleId !== null &&
+      rawModuleId !== ""
+    ) {
       const parsedModId = parsePositiveIntId(rawModuleId);
       if (!parsedModId) {
         const msg = "module_id must be a positive integer";
@@ -275,17 +282,32 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: msg }, { status: 409 });
     }
 
-    const result = await recordObjectVisit({
-      attempt_id: targetAttempt.id,
-      user_id: targetAttempt.user_id,
-      module_id: resolvedModule.id,
-      submodule_id: resolvedSubmoduleId,
-      object_id: rawObjectId,
-      visited_at:
-        typeof body.visited_at === "string" ? body.visited_at : undefined,
-    });
+    let lastResult: Awaited<ReturnType<typeof recordObjectVisit>> | null = null;
+    let anyInserted = false;
+    let insertedCount = 0;
 
-    const httpStatus = result.inserted ? 201 : 200;
+    for (const item of extractedVisits) {
+      const itemSubmoduleId = item.submodule_id
+        ? normalizeSubmoduleId(item.submodule_id, resolvedModule.id)
+        : resolvedSubmoduleId;
+      const itemRes = await recordObjectVisit({
+        attempt_id: targetAttempt.id,
+        user_id: targetAttempt.user_id,
+        module_id: resolvedModule.id,
+        submodule_id: itemSubmoduleId,
+        object_id: item.object_id,
+        object_name: item.object_name,
+        visited_at: item.visited_at,
+      });
+      if (itemRes.inserted) {
+        anyInserted = true;
+        insertedCount += 1;
+      }
+      lastResult = itemRes;
+    }
+
+    const result = lastResult!;
+    const httpStatus = anyInserted ? 201 : 200;
     logAttemptEvent(ROUTE, {
       httpStatus,
       attemptId: targetAttempt.id,
@@ -296,13 +318,15 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         success: true,
-        duplicate: !result.inserted,
+        duplicate: !anyInserted,
+        inserted_count: insertedCount,
         visit: result.visit,
         attempt_id: result.summary.attempt_id,
         module_id: result.summary.module_id,
         module_name: result.summary.module_name,
         submodule_id:
           result.visit.submodule_id ?? result.summary.submodule_id ?? null,
+        object_name: result.visit.object_name ?? null,
         equipment_name: result.visit.equipment_name ?? null,
         visited_count: result.summary.visited_count,
         total_objects: result.summary.total_objects,

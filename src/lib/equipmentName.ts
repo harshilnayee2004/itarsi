@@ -5,6 +5,7 @@ import {
   MODULE_ID_TO_NAME,
   normalizeSubmoduleId,
 } from "@/lib/constants";
+import { sanitizeUnityObjectName } from "@/lib/objectVisitIngest";
 import {
   getVisitPercentage,
   resolveSubmoduleTotal,
@@ -146,24 +147,36 @@ export function getEquipmentLabel(
 export function resolveVisitedObjectLabel(
   item: Pick<
     VisitedObjectItem,
-    "object_id" | "equipment_name" | "display_name"
+    "object_id" | "object_name" | "equipment_name" | "display_name"
   >,
 ): { label: string; isFallback: boolean } {
   const objectId = (item.object_id || "").trim();
-  const explicitCatalog =
-    typeof item.equipment_name === "string" && item.equipment_name.trim() !== ""
-      ? item.equipment_name.trim()
-      : null;
 
-  const altDisplay =
-    !explicitCatalog &&
-    typeof item.display_name === "string" &&
-    item.display_name.trim() !== "" &&
-    item.display_name.trim() !== objectId
-      ? item.display_name.trim()
-      : null;
+  // Priority (a): Exact name sent by Unity for that visit (verbatim, never shortened/rewritten)
+  const unityName = sanitizeUnityObjectName(item.object_name ?? null, objectId);
+  if (unityName) {
+    return { label: unityName, isFallback: false };
+  }
 
-  return getEquipmentLabel(item.object_id, explicitCatalog ?? altDisplay);
+  // Priority (b): Catalog name for that ID
+  const catalogName = sanitizeUnityObjectName(
+    item.equipment_name ?? null,
+    objectId,
+  );
+  if (catalogName) {
+    return { label: catalogName, isFallback: false };
+  }
+
+  const altDisplay = sanitizeUnityObjectName(
+    item.display_name ?? null,
+    objectId,
+  );
+  if (altDisplay) {
+    return { label: altDisplay, isFallback: false };
+  }
+
+  // Priority (c): Auto-generated fallback (used last)
+  return getEquipmentLabel(item.object_id, null);
 }
 
 export interface DisplaySubmoduleActivityRow extends ModuleObjectVisitSummary {
@@ -302,6 +315,7 @@ export function getDisplayObjectVisits(
         ? entry.visited_objects
         : entry.visited_object_ids.map((id) => ({
             object_id: id,
+            object_name: null,
             equipment_name: null,
             display_name: id,
             submodule_id: resolvedSub,

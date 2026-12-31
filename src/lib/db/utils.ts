@@ -688,7 +688,18 @@ export function filterModuleSessionEntries(
   return result;
 }
 
+export function sanitizeVisitObjectName(
+  rawName: string | null | undefined,
+  objectId: string,
+): string | null {
+  if (typeof rawName !== "string") return null;
+  const trimmed = rawName.trim();
+  if (!trimmed || trimmed === objectId.trim()) return null;
+  return trimmed;
+}
+
 export function mapObjectVisitRow(row: RawObjectVisitRow): ObjectVisit {
+  const objectId = String(row.object_id);
   const norm = normalizeLegacyModuleFields(
     row.submodule_id ?? null,
     Number(row.module_id),
@@ -700,7 +711,8 @@ export function mapObjectVisitRow(row: RawObjectVisitRow): ObjectVisit {
     user_id: Number(row.user_id),
     module_id: Number(row.module_id),
     submodule_id: norm.submodule_id,
-    object_id: String(row.object_id),
+    object_name: sanitizeVisitObjectName(row.object_name ?? null, objectId),
+    object_id: objectId,
     visited_at:
       toUtcIsoString(row.visited_at) || new Date().toISOString(),
   };
@@ -823,7 +835,8 @@ export function groupObjectVisitsBySubmodule(
       (cat && cat.module_id === v.module_id ? cat.submodule_id : null) ||
       getDefaultSubmoduleForModule(v.module_id);
     const equipmentName = cat?.equipment_name ?? null;
-    const displayName = equipmentName || v.object_id;
+    const objectName = v.object_name ?? null;
+    const displayName = objectName || equipmentName || v.object_id;
 
     const groupKey = `${v.module_id}::${(effectiveSub || "").toLowerCase()}`;
     let bucket = grouped.get(groupKey);
@@ -840,6 +853,7 @@ export function groupObjectVisitsBySubmodule(
       bucket.seenIds.add(v.object_id);
       bucket.items.push({
         object_id: v.object_id,
+        object_name: objectName,
         equipment_name: equipmentName,
         display_name: displayName,
         submodule_id: effectiveSub,
@@ -893,7 +907,8 @@ export function groupObjectVisitsByModule(
       (cat && cat.module_id === v.module_id ? cat.submodule_id : null) ||
       getDefaultSubmoduleForModule(v.module_id);
     const equipmentName = cat?.equipment_name ?? null;
-    const displayName = equipmentName || v.object_id;
+    const objectName = v.object_name ?? null;
+    const displayName = objectName || equipmentName || v.object_id;
 
     let bucket = grouped.get(v.module_id);
     if (!bucket) {
@@ -908,6 +923,7 @@ export function groupObjectVisitsByModule(
       bucket.seenIds.add(v.object_id);
       bucket.items.push({
         object_id: v.object_id,
+        object_name: objectName,
         equipment_name: equipmentName,
         display_name: displayName,
         submodule_id: effectiveSub,
@@ -961,11 +977,13 @@ export function buildAttemptObjectVisitsSummary(
       continue;
     }
     const equipmentName = cat?.equipment_name ?? null;
+    const objectName = v.object_name ?? null;
     enrichedVisits.push({
       ...v,
       submodule_id: effectiveSub,
+      object_name: objectName,
       equipment_name: equipmentName,
-      display_name: equipmentName || v.object_id,
+      display_name: objectName || equipmentName || v.object_id,
     });
   }
 
@@ -987,6 +1005,7 @@ export function buildAttemptObjectVisitsSummary(
     seenObj.add(key);
     visitedObjects.push({
       object_id: v.object_id,
+      object_name: v.object_name ?? null,
       equipment_name: v.equipment_name ?? null,
       display_name: v.display_name || v.object_id,
       submodule_id: v.submodule_id ?? null,

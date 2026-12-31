@@ -4,6 +4,7 @@ import {
   formatObjectsVisitedLabel,
   getDisplayObjectVisits,
   getEquipmentLabel,
+  resolveVisitedObjectLabel,
 } from "@/lib/equipmentName";
 
 test("getEquipmentLabel returns catalog name verbatim when provided", () => {
@@ -360,5 +361,99 @@ test("getDisplayObjectVisits applies spec totals, deduplication, Not available f
   assert.equal(
     formatObjectsVisitedLabel(overflowRow),
     "Objects visited: 24 / 22",
+  );
+});
+
+test("resolveVisitedObjectLabel follows priority (a) Unity object_name > (b) Catalog equipment_name > (c) Fallback, verbatim without rewriting", () => {
+  const fullUnityName =
+    "WAP-7 Main Reservoir Pressure Switch — RKS / mrb2 (Cab-1 Full Assembly without Truncation or Ellipsis)";
+
+  // (a) Unity object_name wins over catalog equipment_name and skips fallback rewriting
+  assert.deepEqual(
+    resolveVisitedObjectLabel({
+      object_id: "WAP7_INT_INST_KAVACH",
+      object_name: fullUnityName,
+      equipment_name: "Kavach (TCAS) Display & Unit",
+      display_name: "Kavach (TCAS) Display & Unit",
+    }),
+    { label: fullUnityName, isFallback: false },
+  );
+
+  // (b) Catalog equipment_name used verbatim when object_name is missing
+  assert.deepEqual(
+    resolveVisitedObjectLabel({
+      object_id: "WAP7_INT_INST_KAVACH",
+      object_name: null,
+      equipment_name: "Kavach (TCAS) Display & Unit",
+      display_name: "Kavach (TCAS) Display & Unit",
+    }),
+    { label: "Kavach (TCAS) Display & Unit", isFallback: false },
+  );
+
+  // (c) Fallback used only when both Unity object_name and catalog equipment_name are missing
+  assert.deepEqual(
+    resolveVisitedObjectLabel({
+      object_id: "WAP7_EXT_FRONT_COUPLER_LIFTING_LEVER",
+      object_name: null,
+      equipment_name: null,
+      display_name: "WAP7_EXT_FRONT_COUPLER_LIFTING_LEVER",
+    }),
+    { label: "Coupler Lifting Lever", isFallback: true },
+  );
+});
+
+test("generateAttemptPdfDoc prints full Unity object_name verbatim without fallback footnote", async () => {
+  const { generateAttemptPdfDoc } = await import("@/lib/pdfGenerator");
+  const fullName = "Coupler Operating / Lifting Lever Assembly (Front View)";
+  const attempt = {
+    id: 17,
+    user_id: 8,
+    user_email: "dhiren@itarsi.com",
+    module_id: 2,
+    module_name: "Exterior Module",
+    score: 92,
+    result: "PASS",
+    assessment_result: "PASS",
+    attempt_status: "Ended" as const,
+    started_at: "2026-12-31T09:50:00.000Z",
+    steps: [],
+    mistakes: [],
+    object_visits: [
+      {
+        module_id: 2,
+        module_name: "Exterior Module",
+        submodule_id: "Exterior_Front",
+        submodule_name: "Exterior Front",
+        visited_count: 1,
+        total_objects: 20,
+        visited_object_ids: ["WAP7_EXT_FRONT_COUPLER_LIFTING_LEVER"],
+        visited_objects: [
+          {
+            object_id: "WAP7_EXT_FRONT_COUPLER_LIFTING_LEVER",
+            object_name: fullName,
+            equipment_name: null,
+            display_name: fullName,
+            submodule_id: "Exterior_Front",
+            visited_at: "2026-12-31T09:50:10.000Z",
+          },
+        ],
+      },
+    ],
+  };
+
+  const doc = generateAttemptPdfDoc(attempt);
+  const rawPdf = doc.output("arraybuffer");
+  const pdfText = new TextDecoder("latin1")
+    .decode(rawPdf)
+    .replace(/\\\(/g, "(")
+    .replace(/\\\)/g, ")");
+
+  assert.ok(pdfText.includes(fullName));
+  assert.ok(pdfText.includes("WAP7_EXT_FRONT_COUPLER_LIFTING_LEVER"));
+  assert.ok(
+    !pdfText.includes(
+      "Some names are auto-generated from object IDs; catalog not yet synced.",
+    ),
+    "Fallback footnote must NOT appear when all names come from Unity or catalog",
   );
 });

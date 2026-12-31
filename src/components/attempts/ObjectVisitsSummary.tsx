@@ -24,7 +24,7 @@ export {
 const EXPECTED_TOTAL_TOOLTIP =
   "Total from official spec; catalog not synced yet.";
 const UNSYNCED_CATALOG_TOOLTIP =
-  "Names shown are auto-generated. Upload the Unity catalog in Equipment Catalog for official names.";
+  "Catalog not fully synced; using official spec totals and Unity-sent or auto-generated names.";
 
 export default function ObjectVisitsSummary({
   attempt,
@@ -147,7 +147,7 @@ export default function ObjectVisitsSummary({
                       <span
                         key={item.object_id}
                         title={item.object_id}
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded border text-xs font-sans ${
+                        className={`inline-flex items-center max-w-full whitespace-normal break-words text-left leading-snug px-2.5 py-1 rounded border text-xs font-sans ${
                           isFallback
                             ? "bg-white border-slate-200 text-slate-700 font-normal"
                             : "bg-white border-emerald-200 text-slate-800 font-medium"

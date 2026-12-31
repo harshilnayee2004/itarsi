@@ -45,12 +45,15 @@ import {
   hashPassword,
   toUtcIsoString,
   isRunningAttemptStatusValue,
+  sanitizeVisitObjectName,
 } from "./utils";
 import {
   ALL_MODULE_PERMISSION_FIELDS,
   CANONICAL_SUBMODULES,
+  MAIN_MODULE_NAMES,
   VERIFIED_SEED_EQUIPMENT,
   getDefaultSubmoduleForModule,
+  getSubmoduleDisplayName,
   normalizeSubmoduleId,
 } from "../constants";
 import { DEFAULT_SEED_USERS } from "./seed";
@@ -177,6 +180,7 @@ export class SqliteAdapter implements DatabaseAdapter {
         module_id INTEGER NOT NULL,
         submodule_id TEXT DEFAULT NULL,
         object_id TEXT NOT NULL,
+        object_name TEXT DEFAULT NULL,
         visited_at DATETIME NOT NULL,
         UNIQUE(attempt_id, module_id, object_id)
       );
@@ -268,6 +272,15 @@ export class SqliteAdapter implements DatabaseAdapter {
       try {
         this.db.exec(
           "ALTER TABLE object_visits ADD COLUMN submodule_id TEXT DEFAULT NULL",
+        );
+      } catch {
+        // Column may already exist
+      }
+    }
+    if (!visitCols.has("object_name")) {
+      try {
+        this.db.exec(
+          "ALTER TABLE object_visits ADD COLUMN object_name TEXT DEFAULT NULL",
         );
       } catch {
         // Column may already exist
@@ -1311,6 +1324,7 @@ export class SqliteAdapter implements DatabaseAdapter {
     module_id: number;
     submodule_id?: string | null;
     object_id: string;
+    object_name?: string | null;
     visited_at?: string;
   }): Promise<{
     inserted: boolean;
@@ -1319,6 +1333,10 @@ export class SqliteAdapter implements DatabaseAdapter {
   }> {
     const db = this.getDb();
     const visitedAt = toUtcIsoString(input.visited_at) || new Date().toISOString();
+    const cleanObjectName = sanitizeVisitObjectName(
+      input.object_name,
+      input.object_id,
+    );
 
     const catalogRow = db
       .prepare(
@@ -1337,9 +1355,9 @@ export class SqliteAdapter implements DatabaseAdapter {
     const info = db
       .prepare(`
         INSERT OR IGNORE INTO object_visits (
-          attempt_id, user_id, module_id, submodule_id, object_id, visited_at
+          attempt_id, user_id, module_id, submodule_id, object_id, object_name, visited_at
         ) VALUES (
-          @attempt_id, @user_id, @module_id, @submodule_id, @object_id, @visited_at
+          @attempt_id, @user_id, @module_id, @submodule_id, @object_id, @object_name, @visited_at
         )
       `)
       .run({
@@ -1348,20 +1366,68 @@ export class SqliteAdapter implements DatabaseAdapter {
         module_id: input.module_id,
         submodule_id: resolvedSubmoduleId,
         object_id: input.object_id,
+        object_name: cleanObjectName,
         visited_at: visitedAt,
       });
 
-    if (info.changes === 0 && resolvedSubmoduleId) {
+    if (info.changes === 0 && (resolvedSubmoduleId || cleanObjectName)) {
       db.prepare(`
         UPDATE object_visits
-        SET submodule_id = COALESCE(submodule_id, ?)
+        SET submodule_id = COALESCE(submodule_id, ?),
+            object_name = COALESCE(NULLIF(TRIM(object_name), ''), ?)
         WHERE attempt_id = ? AND module_id = ? AND object_id = ?
       `).run(
         resolvedSubmoduleId,
+        cleanObjectName,
         input.attempt_id,
         input.module_id,
         input.object_id,
       );
+    }
+
+    // Safely backfill/insert Unity-sent equipment name into catalog without overwriting admin-uploaded names
+    let resolvedCatalogName =
+      catalogRow?.equipment_name && catalogRow.equipment_name.trim() !== ""
+        ? catalogRow.equipment_name
+        : null;
+
+    if (cleanObjectName) {
+      const nowIso = new Date().toISOString();
+      if (!catalogRow) {
+        const effectiveCatalogSub =
+          resolvedSubmoduleId ??
+          getDefaultSubmoduleForModule(input.module_id) ??
+          `Module_${input.module_id}`;
+        const mainModule =
+          MAIN_MODULE_NAMES[input.module_id] || `Module ${input.module_id}`;
+        const subModuleName =
+          getSubmoduleDisplayName(effectiveCatalogSub) || effectiveCatalogSub;
+        db.prepare(`
+          INSERT OR IGNORE INTO equipment_catalog (
+            object_id, equipment_name, module_id, main_module, submodule_id,
+            sub_module_name, is_eligible, catalog_version, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 1, 'unity-visit', ?, ?)
+        `).run(
+          input.object_id,
+          cleanObjectName,
+          input.module_id,
+          mainModule,
+          effectiveCatalogSub,
+          subModuleName,
+          nowIso,
+          nowIso,
+        );
+        resolvedCatalogName = cleanObjectName;
+      } else if (!resolvedCatalogName) {
+        db.prepare(`
+          UPDATE equipment_catalog
+          SET equipment_name = ?,
+              updated_at = ?
+          WHERE id = ?
+            AND (equipment_name IS NULL OR TRIM(equipment_name) = '')
+        `).run(cleanObjectName, nowIso, catalogRow.id);
+        resolvedCatalogName = cleanObjectName;
+      }
     }
 
     const row = db
@@ -1373,8 +1439,9 @@ export class SqliteAdapter implements DatabaseAdapter {
       .get(input.attempt_id, input.module_id, input.object_id) as RawObjectVisitRow;
 
     const visit = mapObjectVisitRow(row);
-    visit.equipment_name = catalogRow?.equipment_name ?? null;
-    visit.display_name = catalogRow?.equipment_name ?? visit.object_id;
+    visit.equipment_name = resolvedCatalogName;
+    visit.display_name =
+      visit.object_name || resolvedCatalogName || visit.object_id;
 
     const summary = await this.getObjectVisitsByAttempt(
       input.attempt_id,

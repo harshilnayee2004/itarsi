@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { MODULE_CATALOG } from "@/lib/constants";
+import { MODULE_CATALOG, normalizeSubmoduleId } from "@/lib/constants";
 import {
   createAttempt,
   endStaleHeartbeatAttempts,
@@ -7,6 +7,7 @@ import {
   getLatestRunningAttempt,
   getUserByEmail,
   getUserById,
+  recordObjectVisit,
   updateAttempt,
 } from "@/lib/db";
 import {
@@ -14,6 +15,7 @@ import {
   maskEmailForLog,
   toUtcIsoString,
 } from "@/lib/db/utils";
+import { extractVisitedObjectsFromPayload } from "@/lib/objectVisitIngest";
 import type { Attempt, AttemptEndReason, User } from "@/types";
 
 export function logAttemptEvent(
@@ -285,6 +287,44 @@ function normalizeEndedStatus(body: Record<string, any>): string {
   if (lower === "failed") return "Failed";
   if (isRunningAttemptStatusValue(lower)) return "Ended";
   return rawStatus;
+}
+
+async function ingestSubmitVisitedObjects(
+  body: Record<string, any>,
+  attempt: Attempt,
+): Promise<Attempt> {
+  if (
+    !Array.isArray(body.visited_objects) &&
+    !Array.isArray(body.object_visits)
+  ) {
+    return attempt;
+  }
+  const sourcePayload = Array.isArray(body.visited_objects)
+    ? body
+    : { ...body, visited_objects: body.object_visits };
+  const items = extractVisitedObjectsFromPayload(sourcePayload);
+  if (items.length === 0) return attempt;
+
+  try {
+    for (const item of items) {
+      const subId = item.submodule_id
+        ? normalizeSubmoduleId(item.submodule_id, attempt.module_id)
+        : null;
+      await recordObjectVisit({
+        attempt_id: attempt.id,
+        user_id: attempt.user_id,
+        module_id: attempt.module_id,
+        submodule_id: subId,
+        object_id: item.object_id,
+        object_name: item.object_name,
+        visited_at: item.visited_at,
+      });
+    }
+    return (await getAttemptById(attempt.id)) ?? attempt;
+  } catch (err) {
+    console.warn("Non-fatal: failed to ingest visited_objects on submit:", err);
+    return attempt;
+  }
 }
 
 export function isAttemptCurrentlyRunning(attempt: Attempt): boolean {
@@ -566,12 +606,16 @@ export async function handleAttemptSubmission(
         end_reason: endReason,
       });
 
+      const finalUpdated = updated
+        ? await ingestSubmitVisitedObjects(body, updated)
+        : updated;
+
       const actionName = !runningNow ? "late_score_accepted" : "ended_attempt";
       logAttemptEvent(route, {
         httpStatus: 200,
         attemptId: targetAttempt.id,
         oldStatus,
-        newStatus: updated?.attempt_status ?? finalStatus,
+        newStatus: finalUpdated?.attempt_status ?? finalStatus,
         endReason,
         action: actionName,
       });
@@ -580,8 +624,8 @@ export async function handleAttemptSubmission(
         {
           message: `Attempt #${targetAttempt.id} successfully ended and submitted`,
           late_submission: !runningNow,
-          attempt: updated,
-          ...updated,
+          attempt: finalUpdated,
+          ...finalUpdated,
         },
         { status: 200 },
       );
@@ -637,11 +681,13 @@ export async function handleAttemptSubmission(
       end_reason: "submitted",
     });
 
+    const finalNewAttempt = await ingestSubmitVisitedObjects(body, newAttempt);
+
     logAttemptEvent(route, {
       httpStatus: 201,
-      attemptId: newAttempt.id,
+      attemptId: finalNewAttempt.id,
       oldStatus: null,
-      newStatus: newAttempt.attempt_status,
+      newStatus: finalNewAttempt.attempt_status,
       endReason: "submitted",
       action: "created_submitted",
     });
@@ -649,8 +695,8 @@ export async function handleAttemptSubmission(
     return NextResponse.json(
       {
         message: "Attempt submitted successfully",
-        attempt: newAttempt,
-        ...newAttempt,
+        attempt: finalNewAttempt,
+        ...finalNewAttempt,
       },
       { status: 201 },
     );

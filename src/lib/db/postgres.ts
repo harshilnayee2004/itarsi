@@ -46,12 +46,15 @@ import {
   hashPassword,
   toUtcIsoString,
   isRunningAttemptStatusValue,
+  sanitizeVisitObjectName,
 } from "./utils";
 import {
   ALL_MODULE_PERMISSION_FIELDS,
   CANONICAL_SUBMODULES,
+  MAIN_MODULE_NAMES,
   VERIFIED_SEED_EQUIPMENT,
   getDefaultSubmoduleForModule,
+  getSubmoduleDisplayName,
   normalizeSubmoduleId,
 } from "../constants";
 import { DEFAULT_SEED_USERS } from "./seed";
@@ -229,10 +232,12 @@ export class PostgresAdapter implements DatabaseAdapter {
           module_id INTEGER NOT NULL,
           submodule_id VARCHAR(100) DEFAULT NULL,
           object_id VARCHAR(255) NOT NULL,
+          object_name TEXT DEFAULT NULL,
           visited_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
           UNIQUE(attempt_id, module_id, object_id)
         );
         ALTER TABLE object_visits ADD COLUMN IF NOT EXISTS submodule_id VARCHAR(100) DEFAULT NULL;
+        ALTER TABLE object_visits ADD COLUMN IF NOT EXISTS object_name TEXT DEFAULT NULL;
         CREATE INDEX IF NOT EXISTS idx_object_visits_attempt_module ON object_visits(attempt_id, module_id);
         CREATE INDEX IF NOT EXISTS idx_object_visits_attempt_mod_sub ON object_visits(attempt_id, module_id, submodule_id);
 
@@ -1137,6 +1142,7 @@ export class PostgresAdapter implements DatabaseAdapter {
     module_id: number;
     submodule_id?: string | null;
     object_id: string;
+    object_name?: string | null;
     visited_at?: string;
   }): Promise<{
     inserted: boolean;
@@ -1145,6 +1151,10 @@ export class PostgresAdapter implements DatabaseAdapter {
   }> {
     await this.init();
     const visitedAt = toUtcIsoString(input.visited_at) || new Date().toISOString();
+    const cleanObjectName = sanitizeVisitObjectName(
+      input.object_name,
+      input.object_id,
+    );
 
     const catRes = await this.pool.query(
       `SELECT * FROM equipment_catalog WHERE LOWER(TRIM(object_id)) = LOWER(TRIM($1)) LIMIT 1`,
@@ -1165,8 +1175,8 @@ export class PostgresAdapter implements DatabaseAdapter {
     const insertRes = await this.pool.query(
       `
       INSERT INTO object_visits (
-        attempt_id, user_id, module_id, submodule_id, object_id, visited_at
-      ) VALUES ($1, $2, $3, $4, $5, $6)
+        attempt_id, user_id, module_id, submodule_id, object_id, object_name, visited_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7)
       ON CONFLICT (attempt_id, module_id, object_id) DO NOTHING
       `,
       [
@@ -1175,6 +1185,7 @@ export class PostgresAdapter implements DatabaseAdapter {
         input.module_id,
         resolvedSubmodule,
         input.object_id,
+        cleanObjectName,
         new Date(visitedAt),
       ],
     );
@@ -1189,18 +1200,84 @@ export class PostgresAdapter implements DatabaseAdapter {
     );
 
     const rawRow = rowRes.rows[0] as RawObjectVisitRow;
-    if (!rawRow.submodule_id && resolvedSubmodule) {
+    const existingName = sanitizeVisitObjectName(
+      rawRow.object_name ?? null,
+      String(rawRow.object_id),
+    );
+    if (
+      (!rawRow.submodule_id && resolvedSubmodule) ||
+      (!existingName && cleanObjectName)
+    ) {
       await this.pool.query(
-        `UPDATE object_visits SET submodule_id = $1 WHERE id = $2`,
-        [resolvedSubmodule, rawRow.id],
+        `UPDATE object_visits
+         SET submodule_id = COALESCE(submodule_id, $1),
+             object_name = COALESCE(NULLIF(TRIM(object_name), ''), $2)
+         WHERE id = $3`,
+        [resolvedSubmodule, cleanObjectName, rawRow.id],
       );
-      rawRow.submodule_id = resolvedSubmodule;
+      if (!rawRow.submodule_id && resolvedSubmodule) {
+        rawRow.submodule_id = resolvedSubmodule;
+      }
+      if (!existingName && cleanObjectName) {
+        rawRow.object_name = cleanObjectName;
+      }
     }
 
+    // Safely backfill/insert Unity-sent equipment name into catalog without overwriting admin-uploaded names
+    let resolvedCatalogName =
+      catItem?.equipment_name && catItem.equipment_name.trim() !== ""
+        ? catItem.equipment_name
+        : null;
+
+    if (cleanObjectName) {
+      if (!catItem) {
+        const effectiveCatalogSub =
+          resolvedSubmodule ??
+          getDefaultSubmoduleForModule(input.module_id) ??
+          `Module_${input.module_id}`;
+        const mainModule =
+          MAIN_MODULE_NAMES[input.module_id] || `Module ${input.module_id}`;
+        const subModuleName =
+          getSubmoduleDisplayName(effectiveCatalogSub) || effectiveCatalogSub;
+        await this.pool.query(
+          `
+          INSERT INTO equipment_catalog (
+            object_id, equipment_name, module_id, main_module, submodule_id,
+            sub_module_name, is_eligible, catalog_version
+          ) VALUES ($1, $2, $3, $4, $5, $6, TRUE, 'unity-visit')
+          ON CONFLICT (object_id) DO NOTHING
+          `,
+          [
+            input.object_id,
+            cleanObjectName,
+            input.module_id,
+            mainModule,
+            effectiveCatalogSub,
+            subModuleName,
+          ],
+        );
+        resolvedCatalogName = cleanObjectName;
+      } else if (!resolvedCatalogName) {
+        await this.pool.query(
+          `
+          UPDATE equipment_catalog
+          SET equipment_name = $1,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = $2
+            AND (equipment_name IS NULL OR TRIM(equipment_name) = '')
+          `,
+          [cleanObjectName, catItem.id],
+        );
+        resolvedCatalogName = cleanObjectName;
+      }
+    }
+
+    const mapped = mapObjectVisitRow(rawRow);
     const visit = {
-      ...mapObjectVisitRow(rawRow),
-      equipment_name: catItem?.equipment_name ?? null,
-      display_name: catItem?.equipment_name || String(rawRow.object_id),
+      ...mapped,
+      equipment_name: resolvedCatalogName,
+      display_name:
+        mapped.object_name || resolvedCatalogName || String(rawRow.object_id),
     };
     const summary = await this.getObjectVisitsByAttempt(
       input.attempt_id,

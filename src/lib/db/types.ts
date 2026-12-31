@@ -115,6 +115,7 @@ export interface DatabaseAdapter {
     module_id: number;
     submodule_id?: string | null;
     object_id: string;
+    object_name?: string | null;
     visited_at?: string;
   }): Promise<{
     inserted: boolean;
@@ -277,6 +278,7 @@ export interface RawObjectVisitRow {
   module_id: number;
   submodule_id?: string | null;
   object_id: string;
+  object_name?: string | null;
   visited_at: string | Date;
 }
 

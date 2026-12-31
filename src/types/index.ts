@@ -20,6 +20,7 @@ export interface ObjectVisit {
   user_id: number;
   module_id: number;
   submodule_id?: string | null;
+  object_name?: string | null;
   equipment_name?: string | null;
   display_name?: string;
   object_id: string;
@@ -28,6 +29,7 @@ export interface ObjectVisit {
 
 export interface VisitedObjectItem {
   object_id: string;
+  object_name?: string | null;
   equipment_name: string | null;
   display_name: string;
   submodule_id: string | null;
