@@ -157,14 +157,12 @@ test("generateAttemptPdfDoc includes readable Exterior Front names, Object IDs, 
     "PDF should preserve technical Object ID in its column",
   );
   assert.ok(
-    pdfText.includes(
-      "Some names are auto-generated from object IDs; catalog not yet synced.",
-    ),
-    "PDF should include fallback footnote when any row uses fallback",
+    !/catalog not(?: yet)? synced/i.test(pdfText),
+    "PDF must not include any 'Catalog not synced' text or footnote",
   );
 });
 
-test("generateAttemptPdfDoc omits fallback footnote when all visited items have official catalog names", async () => {
+test("generateAttemptPdfDoc includes no catalog-not-synced footnote for catalog items either", async () => {
   const { generateAttemptPdfDoc } = await import("@/lib/pdfGenerator");
   const attemptCatalogOnly = {
     id: 16,
@@ -210,10 +208,8 @@ test("generateAttemptPdfDoc omits fallback footnote when all visited items have 
 
   assert.ok(pdfText.includes("Kavach (TCAS) Display & Unit"));
   assert.ok(
-    !pdfText.includes(
-      "Some names are auto-generated from object IDs; catalog not yet synced.",
-    ),
-    "PDF should omit fallback footnote when catalog names exist for all items",
+    !/catalog not(?: yet)? synced/i.test(pdfText),
+    "PDF must not mention catalog not synced",
   );
 });
 
@@ -451,9 +447,7 @@ test("generateAttemptPdfDoc prints full Unity object_name verbatim without fallb
   assert.ok(pdfText.includes(fullName));
   assert.ok(pdfText.includes("WAP7_EXT_FRONT_COUPLER_LIFTING_LEVER"));
   assert.ok(
-    !pdfText.includes(
-      "Some names are auto-generated from object IDs; catalog not yet synced.",
-    ),
-    "Fallback footnote must NOT appear when all names come from Unity or catalog",
+    !/catalog not(?: yet)? synced/i.test(pdfText),
+    "PDF must not include catalog-not-synced text",
   );
 });

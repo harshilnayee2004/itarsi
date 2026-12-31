@@ -541,8 +541,6 @@ function renderObjectVisitsPdf(
   doc.text("Module Object Exploration & Time Tracking", 15, y);
   y += 5;
 
-  let anyFallback = false;
-
   const drawSubmoduleTableHeader = (curY: number): number => {
     doc.setFillColor(236, 253, 245);
     doc.rect(15, curY, pageWidth - 30, 6, "F");
@@ -632,7 +630,6 @@ function renderObjectVisitsPdf(
 
     items.forEach((item, idx) => {
       const { label, isFallback } = resolveVisitedObjectLabel(item);
-      if (isFallback) anyFallback = true;
 
       doc.setFont("helvetica", isFallback ? "italic" : "normal");
       doc.setFontSize(8);
@@ -678,19 +675,6 @@ function renderObjectVisitsPdf(
     });
 
     y += 4;
-  }
-
-  if (anyFallback) {
-    y = ensurePdfSpace(doc, y, 8, pageHeight);
-    doc.setFont("helvetica", "italic");
-    doc.setFontSize(7.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text(
-      "Some names are auto-generated from object IDs; catalog not yet synced.",
-      15,
-      y + 2,
-    );
-    y += 7;
   }
 
   return y + 3;

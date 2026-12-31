@@ -316,7 +316,7 @@ export default function UserDashboardPage() {
                               <div
                                 title={
                                   entry.is_expected_total
-                                    ? "Total from official spec; catalog not synced yet."
+                                    ? "Expected submodule object count."
                                     : undefined
                                 }
                                 className={

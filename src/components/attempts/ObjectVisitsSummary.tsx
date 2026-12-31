@@ -1,7 +1,7 @@
 "use client";
 
 import { Boxes, Clock } from "lucide-react";
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type DisplaySubmoduleActivityRow,
   formatObjectsVisitedLabel,
@@ -10,7 +10,7 @@ import {
   getEquipmentLabel,
   resolveVisitedObjectLabel,
 } from "@/lib/equipmentName";
-import type { Attempt } from "@/types";
+import type { Attempt, VisitedObjectItem } from "@/types";
 
 export {
   formatObjectsVisitedLabel,
@@ -21,10 +21,86 @@ export {
   type DisplaySubmoduleActivityRow,
 };
 
-const EXPECTED_TOTAL_TOOLTIP =
-  "Total from official spec; catalog not synced yet.";
-const UNSYNCED_CATALOG_TOOLTIP =
-  "Catalog not fully synced; using official spec totals and Unity-sent or auto-generated names.";
+const EXPECTED_TOTAL_TOOLTIP = "Expected submodule object count.";
+const LARGE_CHIP_LIST_THRESHOLD = 30;
+
+function SubmoduleChipsArea({ items }: { items: VisitedObjectItem[] }) {
+  const isScrollable = items.length > LARGE_CHIP_LIST_THRESHOLD;
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [showBottomFade, setShowBottomFade] = useState(isScrollable);
+
+  const updateScrollFade = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || !isScrollable) {
+      setShowBottomFade(false);
+      return;
+    }
+    const moreBelow =
+      el.scrollHeight > el.clientHeight + 2 &&
+      el.scrollTop + el.clientHeight < el.scrollHeight - 4;
+    setShowBottomFade(moreBelow);
+  }, [isScrollable]);
+
+  useEffect(() => {
+    updateScrollFade();
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      updateScrollFade();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [updateScrollFade]);
+
+  const chipNodes = items.map((item) => {
+    const { label, isFallback } = resolveVisitedObjectLabel(item);
+    return (
+      <span
+        key={item.object_id}
+        title={item.object_id}
+        className={`inline-flex items-center max-w-full whitespace-normal break-words text-left leading-snug px-2.5 py-1 rounded border text-xs font-sans ${
+          isFallback
+            ? "bg-white border-slate-200 text-slate-700 font-normal"
+            : "bg-white border-emerald-200 text-slate-800 font-medium"
+        }`}
+      >
+        <span
+          className={
+            isFallback
+              ? "italic underline decoration-dotted decoration-slate-400 underline-offset-2"
+              : ""
+          }
+        >
+          {label}
+        </span>
+      </span>
+    );
+  });
+
+  if (!isScrollable) {
+    return <div className="flex flex-wrap gap-1.5 pt-0.5">{chipNodes}</div>;
+  }
+
+  return (
+    <div className="relative pt-0.5">
+      <div
+        ref={scrollRef}
+        onScroll={updateScrollFade}
+        data-testid="submodule-chips-scrollbox"
+        className="subtle-scrollbar max-h-[220px] overflow-y-auto pr-1 pb-2 flex flex-wrap content-start gap-1.5"
+      >
+        {chipNodes}
+      </div>
+      {showBottomFade && (
+        <div
+          aria-hidden="true"
+          data-testid="submodule-chips-fade"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-7 rounded-b bg-gradient-to-t from-slate-50/95 via-slate-50/65 to-transparent"
+        />
+      )}
+    </div>
+  );
+}
 
 export default function ObjectVisitsSummary({
   attempt,
@@ -34,7 +110,6 @@ export default function ObjectVisitsSummary({
   loadingTelemetry?: boolean;
 }) {
   const entries = getDisplayObjectVisits(attempt);
-  const hasUnsyncedCatalog = entries.some((e) => !e.catalog_synced);
 
   useEffect(() => {
     for (const entry of entries) {
@@ -54,14 +129,6 @@ export default function ObjectVisitsSummary({
           <span>Module Object Exploration & Time Tracking</span>
         </div>
         <div className="flex items-center gap-2">
-          {hasUnsyncedCatalog && (
-            <span
-              title={UNSYNCED_CATALOG_TOOLTIP}
-              className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-200 text-[10px] font-medium cursor-help"
-            >
-              Catalog not synced
-            </span>
-          )}
           {loadingTelemetry && (
             <span className="text-[10px] font-mono text-slate-400">
               Syncing...
@@ -77,7 +144,7 @@ export default function ObjectVisitsSummary({
         {entries.map((entry, idx) => {
           const items = entry.visited_objects;
           const badgeTitle = entry.exceeds_expected_total
-            ? `Visited count (${entry.visited_count}) exceeds total (${entry.total_objects}). Sync the Unity catalog to verify equipment counts.`
+            ? `Visited count (${entry.visited_count}) exceeds expected total (${entry.total_objects}).`
             : entry.is_expected_total
               ? EXPECTED_TOTAL_TOOLTIP
               : undefined;
@@ -139,33 +206,7 @@ export default function ObjectVisitsSummary({
               )}
 
               {items.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5 pt-0.5">
-                  {items.map((item) => {
-                    const { label, isFallback } =
-                      resolveVisitedObjectLabel(item);
-                    return (
-                      <span
-                        key={item.object_id}
-                        title={item.object_id}
-                        className={`inline-flex items-center max-w-full whitespace-normal break-words text-left leading-snug px-2.5 py-1 rounded border text-xs font-sans ${
-                          isFallback
-                            ? "bg-white border-slate-200 text-slate-700 font-normal"
-                            : "bg-white border-emerald-200 text-slate-800 font-medium"
-                        }`}
-                      >
-                        <span
-                          className={
-                            isFallback
-                              ? "italic underline decoration-dotted decoration-slate-400 underline-offset-2"
-                              : ""
-                          }
-                        >
-                          {label}
-                        </span>
-                      </span>
-                    );
-                  })}
-                </div>
+                <SubmoduleChipsArea items={items} />
               ) : (
                 <p className="text-[11px] text-slate-400">
                   No objects recorded for this submodule.
