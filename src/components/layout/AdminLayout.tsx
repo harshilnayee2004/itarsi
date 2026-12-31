@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
+import { ENABLE_EQUIPMENT_CATALOG_PAGE } from "@/lib/features";
 import { useAppStore } from "@/lib/store";
 import {
   LayoutDashboard,
@@ -34,7 +35,9 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
     { label: "Users", href: "/admin/users", icon: Users },
     { label: "Attempts", href: "/admin/attempts", icon: Timer },
     { label: "Questionnaire", href: "/admin/questionnaire", icon: ClipboardList },
-    { label: "Equipment Catalog", href: "/admin/equipment-catalog", icon: Boxes },
+    ...(ENABLE_EQUIPMENT_CATALOG_PAGE
+      ? [{ label: "Equipment Catalog", href: "/admin/equipment-catalog", icon: Boxes }]
+      : []),
   ];
 
   const handleLogout = async () => {

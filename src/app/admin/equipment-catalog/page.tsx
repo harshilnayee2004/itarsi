@@ -12,6 +12,7 @@ import {
   Upload,
   XCircle,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import AdminLayout from "@/components/layout/AdminLayout";
@@ -20,6 +21,7 @@ import {
   parseCatalogExportText,
 } from "@/lib/catalogImport";
 import { CANONICAL_SUBMODULES, MODULE_ID_TO_NAME } from "@/lib/constants";
+import { ENABLE_EQUIPMENT_CATALOG_PAGE } from "@/lib/features";
 import { useAppStore } from "@/lib/store";
 import type {
   EquipmentCatalogItem,
@@ -60,6 +62,7 @@ function formatDateTime(dateStr?: string | null): string {
 }
 
 export default function AdminEquipmentCatalogPage() {
+  const router = useRouter();
   const { currentUser, loading: authLoading } = useAppStore();
 
   const [items, setItems] = useState<EquipmentCatalogItem[]>([]);
@@ -127,12 +130,16 @@ export default function AdminEquipmentCatalogPage() {
   }, []);
 
   useEffect(() => {
+    if (!ENABLE_EQUIPMENT_CATALOG_PAGE) {
+      router.replace("/admin/attempts");
+      return;
+    }
     if (isAdmin) {
       loadCatalog();
     } else if (!authLoading) {
       setLoadingCatalog(false);
     }
-  }, [isAdmin, authLoading, loadCatalog]);
+  }, [isAdmin, authLoading, loadCatalog, router]);
 
   const parsedPreview = useMemo(() => {
     if (!rawInput.trim()) return null;
@@ -272,6 +279,10 @@ export default function AdminEquipmentCatalogPage() {
     () => items.filter((i) => i.is_eligible).length,
     [items],
   );
+
+  if (!ENABLE_EQUIPMENT_CATALOG_PAGE) {
+    return null;
+  }
 
   if (authLoading) {
     return (
