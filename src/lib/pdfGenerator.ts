@@ -1,5 +1,11 @@
 import { jsPDF } from "jspdf";
 import { Attempt, Mistake, SPADScoresBreakdown, RearCollisionScoresBreakdown, SignalRecord, DerailmentScoresBreakdown, LCGateScoresBreakdown, ModifiedSemiAutoScoresBreakdown } from "@/types";
+import {
+  formatObjectsVisitedLabel,
+  formatTimeSpentLabel,
+  getDisplayObjectVisits,
+  resolveVisitedObjectLabel,
+} from "@/lib/equipmentName";
 
 export function generateAttemptPdfDoc(attempt: Attempt) {
   const doc = new jsPDF();
@@ -134,8 +140,12 @@ export function generateAttemptPdfDoc(attempt: Attempt) {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8);
     doc.text("Real-time telemetry, speed compliance, signal observations, and performance marks will populate upon submission.", 20, y + 14);
-  } else if (isItarsiModule) {
-    renderGenericPdf(doc, attempt, y, pageWidth);
+  } else if (
+    isItarsiModule ||
+    (attempt.object_visits && attempt.object_visits.length > 0) ||
+    (attempt.module_sessions && attempt.module_sessions.length > 0)
+  ) {
+    renderGenericPdf(doc, attempt, y, pageWidth, pageHeight);
   } else if (attempt.module_id === 1) {
     // Module 1: SPAD
     renderModule1Pdf(doc, attempt, y, pageWidth);
@@ -152,18 +162,29 @@ export function generateAttemptPdfDoc(attempt: Attempt) {
     // Module 5: Wrong Procedure to Follow Modified Semi-Auto Signal
     renderModule5Pdf(doc, attempt, y, pageWidth);
   } else {
-    renderGenericPdf(doc, attempt, y, pageWidth);
+    renderGenericPdf(doc, attempt, y, pageWidth, pageHeight);
   }
 
-  // Footer
-  const footerY = pageHeight - 10;
-  doc.setDrawColor(226, 236, 229);
-  doc.line(15, footerY - 4, pageWidth - 15, footerY - 4);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.5);
-  doc.setTextColor(148, 163, 184);
-  doc.text("Itarsi VR • Maharshi Industries Pvt. Ltd.", 15, footerY);
-  doc.text(`Generated: ${new Date().toLocaleDateString()}`, pageWidth - 15, footerY, { align: "right" });
+  // Footer across all pages
+  const totalPages = doc.getNumberOfPages();
+  for (let page = 1; page <= totalPages; page++) {
+    doc.setPage(page);
+    const footerY = pageHeight - 10;
+    doc.setDrawColor(226, 236, 229);
+    doc.line(15, footerY - 4, pageWidth - 15, footerY - 4);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.5);
+    doc.setTextColor(148, 163, 184);
+    doc.text("Itarsi VR • Maharshi Industries Pvt. Ltd.", 15, footerY);
+    doc.text(
+      totalPages > 1
+        ? `Generated: ${new Date().toLocaleDateString()} • Page ${page} of ${totalPages}`
+        : `Generated: ${new Date().toLocaleDateString()}`,
+      pageWidth - 15,
+      footerY,
+      { align: "right" },
+    );
+  }
 
   return doc;
 }
@@ -490,8 +511,172 @@ function renderModule5Pdf(doc: jsPDF, attempt: Attempt, startY: number, pageWidt
   renderMistakes(doc, mistakes, y, pageWidth);
 }
 
-function renderGenericPdf(doc: jsPDF, attempt: Attempt, startY: number, pageWidth: number) {
-  renderMistakes(doc, attempt.mistakes, startY, pageWidth);
+function ensurePdfSpace(
+  doc: jsPDF,
+  currentY: number,
+  neededHeight: number,
+  pageHeight: number,
+): number {
+  if (currentY + neededHeight > pageHeight - 18) {
+    doc.addPage();
+    return 20;
+  }
+  return currentY;
+}
+
+function renderObjectVisitsPdf(
+  doc: jsPDF,
+  attempt: Attempt,
+  startY: number,
+  pageWidth: number,
+  pageHeight: number,
+): number {
+  const entries = getDisplayObjectVisits(attempt);
+  if (entries.length === 0) return startY;
+
+  let y = ensurePdfSpace(doc, startY, 22, pageHeight);
+  doc.setTextColor(15, 23, 42);
+  doc.setFontSize(10.5);
+  doc.setFont("helvetica", "bold");
+  doc.text("Module Object Exploration & Time Tracking", 15, y);
+  y += 5;
+
+  let anyFallback = false;
+
+  const drawSubmoduleTableHeader = (curY: number): number => {
+    doc.setFillColor(236, 253, 245);
+    doc.rect(15, curY, pageWidth - 30, 6, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.8);
+    doc.setTextColor(36, 102, 72);
+    doc.text("#", 18, curY + 4.2);
+    doc.text("Equipment name", 28, curY + 4.2);
+    doc.text("Object ID", 122, curY + 4.2);
+    return curY + 6;
+  };
+
+  for (const entry of entries) {
+    y = ensurePdfSpace(doc, y, 20, pageHeight);
+
+    // Submodule header bar
+    doc.setFillColor(241, 245, 249);
+    doc.roundedRect(15, y, pageWidth - 30, 7, 1, 1, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.2);
+    doc.setTextColor(15, 23, 42);
+    doc.text(entry.display_title, 18, y + 4.8);
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.3);
+    doc.setTextColor(36, 102, 72);
+    doc.text(
+      `${formatObjectsVisitedLabel(entry)}   |   ${formatTimeSpentLabel(entry.total_duration_seconds)}`,
+      pageWidth - 18,
+      y + 4.8,
+      { align: "right" },
+    );
+    y += 8;
+
+    const items =
+      entry.visited_objects && entry.visited_objects.length > 0
+        ? entry.visited_objects
+        : entry.visited_object_ids.map((id) => ({
+            object_id: id,
+            equipment_name: null,
+            display_name: id,
+            submodule_id: entry.submodule_id ?? null,
+            visited_at: "",
+          }));
+
+    if (items.length === 0) {
+      y = ensurePdfSpace(doc, y, 8, pageHeight);
+      doc.setFillColor(248, 250, 249);
+      doc.roundedRect(15, y, pageWidth - 30, 7, 1, 1, "F");
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7.8);
+      doc.setTextColor(100, 116, 139);
+      doc.text("No objects recorded for this submodule.", 20, y + 4.8);
+      y += 10;
+      continue;
+    }
+
+    y = drawSubmoduleTableHeader(y);
+
+    items.forEach((item, idx) => {
+      const { label, isFallback } = resolveVisitedObjectLabel(item);
+      if (isFallback) anyFallback = true;
+
+      doc.setFont("helvetica", isFallback ? "italic" : "normal");
+      doc.setFontSize(8);
+      const nameLines = doc.splitTextToSize(label, 90);
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6.8);
+      const idLines = doc.splitTextToSize(
+        item.object_id || "-",
+        pageWidth - 15 - 124,
+      );
+
+      const lineCount = Math.max(nameLines.length, idLines.length, 1);
+      const rowHeight = Math.max(6, lineCount * 3.8 + 2.2);
+
+      if (y + rowHeight > pageHeight - 18) {
+        doc.addPage();
+        y = 20;
+        y = drawSubmoduleTableHeader(y);
+      }
+
+      if (idx % 2 === 0) {
+        doc.setFillColor(248, 250, 249);
+        doc.rect(15, y, pageWidth - 30, rowHeight, "F");
+      }
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7.8);
+      doc.setTextColor(71, 85, 105);
+      doc.text(String(idx + 1), 18, y + 4.2);
+
+      doc.setFont("helvetica", isFallback ? "italic" : "normal");
+      doc.setFontSize(8);
+      doc.setTextColor(15, 23, 42);
+      doc.text(nameLines, 28, y + 4.2);
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6.8);
+      doc.setTextColor(100, 116, 139);
+      doc.text(idLines, 122, y + 4.2);
+
+      y += rowHeight;
+    });
+
+    y += 4;
+  }
+
+  if (anyFallback) {
+    y = ensurePdfSpace(doc, y, 8, pageHeight);
+    doc.setFont("helvetica", "italic");
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      "Some names are auto-generated from object IDs; catalog not yet synced.",
+      15,
+      y + 2,
+    );
+    y += 7;
+  }
+
+  return y + 3;
+}
+
+function renderGenericPdf(
+  doc: jsPDF,
+  attempt: Attempt,
+  startY: number,
+  pageWidth: number,
+  pageHeight: number,
+) {
+  const nextY = renderObjectVisitsPdf(doc, attempt, startY, pageWidth, pageHeight);
+  renderMistakes(doc, attempt.mistakes, nextY, pageWidth, pageHeight);
 }
 
 function renderTable(doc: jsPDF, title: string, rows: { name: string; status: string }[], startY: number, pageWidth: number) {
@@ -530,8 +715,14 @@ function renderTable(doc: jsPDF, title: string, rows: { name: string; status: st
   });
 }
 
-function renderMistakes(doc: jsPDF, mistakes: (Mistake | string)[] | undefined, startY: number, pageWidth: number) {
-  let y = startY;
+function renderMistakes(
+  doc: jsPDF,
+  mistakes: (Mistake | string)[] | undefined,
+  startY: number,
+  pageWidth: number,
+  pageHeight = 297,
+) {
+  let y = ensurePdfSpace(doc, startY, 18, pageHeight);
   doc.setTextColor(15, 23, 42);
   doc.setFontSize(10.5);
   doc.setFont("helvetica", "bold");
@@ -549,31 +740,44 @@ function renderMistakes(doc: jsPDF, mistakes: (Mistake | string)[] | undefined, 
     return;
   }
 
-  doc.setFillColor(241, 245, 249);
-  doc.rect(15, y, pageWidth - 30, 6, "F");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8);
-  doc.setTextColor(71, 85, 105);
-  doc.text("Description", 20, y + 4.2);
-  doc.text("Penalty", pageWidth - 35, y + 4.2);
+  const drawMistakeHeader = (curY: number): number => {
+    doc.setFillColor(241, 245, 249);
+    doc.rect(15, curY, pageWidth - 30, 6, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.setTextColor(71, 85, 105);
+    doc.text("Description", 20, curY + 4.2);
+    doc.text("Penalty", pageWidth - 35, curY + 4.2);
+    return curY + 6;
+  };
 
-  y += 6;
+  y = drawMistakeHeader(y);
+
   list.forEach((m, idx) => {
-    if (idx % 2 === 0) {
-      doc.setFillColor(254, 242, 242);
-      doc.rect(15, y, pageWidth - 30, 6, "F");
-    }
     const text = typeof m === "string" ? m : m.description || m.type || "Infraction";
     const penalty = typeof m === "string" ? undefined : m.penalty;
+    const descLines = doc.splitTextToSize(text, pageWidth - 72);
+    const rowHeight = Math.max(6, descLines.length * 3.8 + 2.2);
+
+    if (y + rowHeight > pageHeight - 18) {
+      doc.addPage();
+      y = 20;
+      y = drawMistakeHeader(y);
+    }
+
+    if (idx % 2 === 0) {
+      doc.setFillColor(254, 242, 242);
+      doc.rect(15, y, pageWidth - 30, rowHeight, "F");
+    }
 
     doc.setFont("helvetica", "normal");
     doc.setFontSize(7.8);
     doc.setTextColor(30, 41, 59);
-    doc.text(text, 20, y + 4.2);
+    doc.text(descLines, 20, y + 4.2);
 
     doc.setFont("helvetica", "bold");
     doc.setTextColor(220, 38, 38);
     doc.text(penalty !== undefined && penalty > 0 ? `-${Math.abs(penalty)} pts` : "Recorded", pageWidth - 35, y + 4.2);
-    y += 6;
+    y += rowHeight;
   });
 }

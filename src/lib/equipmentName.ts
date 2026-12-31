@@ -1,0 +1,356 @@
+import {
+  getDefaultSubmoduleForModule,
+  getModuleTotalObjects,
+  getSubmoduleDisplayName,
+  MAIN_MODULE_NAMES,
+  MODULE_ID_TO_NAME,
+  normalizeSubmoduleId,
+} from "@/lib/constants";
+import type {
+  Attempt,
+  ModuleObjectVisitSummary,
+  ModuleSessionSummary,
+  VisitedObjectItem,
+} from "@/types";
+
+const SUBMODULE_PREFIXES = [
+  "EXT_UNDER_FRAME_",
+  "MACHINE_ROOM_1_",
+  "MACHINE_ROOM_2_",
+  "EXT_FRONT_",
+  "EXT_RIGHT_",
+  "EXT_LEFT_",
+  "STARTING_",
+  "INT_INST_",
+  "EXT_TOP_",
+  "INT_ENV_",
+  "EXT_UF_",
+  "INT_C_",
+  "START_",
+  "NODE_",
+  "EXT_",
+  "INT_",
+  "MR1_",
+  "MR2_",
+] as const;
+
+const UPPERCASE_ACRONYMS = new Set([
+  "CBC",
+  "IV",
+  "SPM",
+  "ZLI",
+  "TCAS",
+  "MCB",
+  "VCB",
+  "HB",
+  "TMB",
+  "OCB",
+  "SR",
+  "MRB",
+  "BUR",
+  "SCMRB",
+  "LED",
+  "AC",
+  "DC",
+  "PT",
+  "CT",
+  "TM",
+  "LP",
+  "ALP",
+  "FB",
+  "MR",
+]);
+
+function formatEquipmentToken(rawToken: string): string {
+  const token = rawToken.trim();
+  if (!token) return "";
+
+  const upper = token.toUpperCase();
+  const lettersOnly = upper.replace(/[^A-Z]/g, "");
+  if (lettersOnly.length === 0) {
+    return token;
+  }
+
+  const alphaPrefixMatch = upper.match(/^([A-Z]+)[0-9]+$/);
+  const alphaPrefix = alphaPrefixMatch ? alphaPrefixMatch[1] : null;
+
+  if (
+    UPPERCASE_ACRONYMS.has(upper) ||
+    (alphaPrefix && UPPERCASE_ACRONYMS.has(alphaPrefix))
+  ) {
+    return upper;
+  }
+
+  if (
+    lettersOnly.length >= 1 &&
+    lettersOnly.length <= 4 &&
+    !/[AEIOU]/.test(lettersOnly)
+  ) {
+    return upper;
+  }
+
+  return token
+    .toLowerCase()
+    .replace(/[a-z]+/, (seg) => seg.charAt(0).toUpperCase() + seg.slice(1));
+}
+
+export function getEquipmentLabel(
+  objectId?: string | null,
+  catalogName?: string | null,
+): { label: string; isFallback: boolean } {
+  const cleanCatalog =
+    typeof catalogName === "string" ? catalogName.trim() : "";
+  if (cleanCatalog.length > 0) {
+    return { label: cleanCatalog, isFallback: false };
+  }
+
+  const cleanId = typeof objectId === "string" ? objectId.trim() : "";
+  if (!cleanId) {
+    return { label: "Unknown object", isFallback: true };
+  }
+
+  let remainder = cleanId.replace(/^wap7_/i, "");
+  const remainderUpper = remainder.toUpperCase();
+
+  for (const prefix of SUBMODULE_PREFIXES) {
+    if (remainderUpper.startsWith(prefix)) {
+      remainder = remainder.slice(prefix.length);
+      break;
+    }
+  }
+
+  const words = remainder
+    .split("_")
+    .map(formatEquipmentToken)
+    .filter((w) => w.length > 0);
+
+  if (words.length === 0) {
+    const fallbackWords = cleanId
+      .replace(/^wap7_/i, "")
+      .split("_")
+      .map(formatEquipmentToken)
+      .filter((w) => w.length > 0);
+    return {
+      label:
+        fallbackWords.length > 0 ? fallbackWords.join(" ") : "Unknown object",
+      isFallback: true,
+    };
+  }
+
+  return { label: words.join(" "), isFallback: true };
+}
+
+export function resolveVisitedObjectLabel(
+  item: Pick<
+    VisitedObjectItem,
+    "object_id" | "equipment_name" | "display_name"
+  >,
+): { label: string; isFallback: boolean } {
+  const objectId = (item.object_id || "").trim();
+  const explicitCatalog =
+    typeof item.equipment_name === "string" && item.equipment_name.trim() !== ""
+      ? item.equipment_name.trim()
+      : null;
+
+  const altDisplay =
+    !explicitCatalog &&
+    typeof item.display_name === "string" &&
+    item.display_name.trim() !== "" &&
+    item.display_name.trim() !== objectId
+      ? item.display_name.trim()
+      : null;
+
+  return getEquipmentLabel(item.object_id, explicitCatalog ?? altDisplay);
+}
+
+export interface DisplaySubmoduleActivityRow extends ModuleObjectVisitSummary {
+  display_title: string;
+  entry_count: number;
+  total_duration_seconds: number | null;
+}
+
+export function formatTimeSpentLabel(durationSeconds?: number | null): string {
+  if (
+    typeof durationSeconds !== "number" ||
+    !Number.isFinite(durationSeconds) ||
+    durationSeconds <= 0
+  ) {
+    return "Time Spent: Not Recorded";
+  }
+
+  const totalSec = Math.round(durationSeconds);
+  if (totalSec <= 0) {
+    return "Time Spent: Not Recorded";
+  }
+
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+
+  if (hours > 0) {
+    return `Time Spent: ${hours}h ${minutes}m ${seconds}s`;
+  }
+  if (minutes > 0) {
+    return `Time Spent: ${minutes}m ${seconds}s`;
+  }
+  return `Time Spent: ${seconds}s`;
+}
+
+export function formatObjectsVisitedLabel(
+  entry: Pick<ModuleObjectVisitSummary, "visited_count" | "total_objects">,
+): string {
+  const totalDisplay =
+    typeof entry.total_objects === "number"
+      ? entry.total_objects
+      : "Catalog not synced";
+  return `Objects visited: ${entry.visited_count} / ${totalDisplay}`;
+}
+
+function buildRowKey(moduleId: number, submoduleId?: string | null): string {
+  const norm =
+    normalizeSubmoduleId(submoduleId, moduleId) ??
+    getDefaultSubmoduleForModule(moduleId) ??
+    "default";
+  return `${moduleId}::${norm.toLowerCase()}`;
+}
+
+function formatSubmoduleTitle(
+  moduleId: number,
+  moduleName: string,
+  submoduleId?: string | null,
+  submoduleName?: string | null,
+): string {
+  const mainName = MAIN_MODULE_NAMES[moduleId] || moduleName;
+  const subLabel =
+    submoduleName ||
+    (submoduleId ? getSubmoduleDisplayName(submoduleId) : null);
+  if (!subLabel) return mainName;
+  if (subLabel.toLowerCase() === mainName.toLowerCase()) {
+    return subLabel;
+  }
+  return `${mainName} — ${subLabel}`;
+}
+
+export function getDisplayObjectVisits(
+  attempt: Attempt,
+): DisplaySubmoduleActivityRow[] {
+  const sessions = attempt.module_sessions ?? [];
+  const sessionMap = new Map<string, ModuleSessionSummary>();
+  for (const s of sessions) {
+    const modId = s.module_id ?? 0;
+    const key = buildRowKey(modId, s.sub_module);
+    sessionMap.set(key, s);
+  }
+
+  const visitEntries = attempt.object_visits ?? [];
+  const rows: DisplaySubmoduleActivityRow[] = [];
+  const usedSessionKeys = new Set<string>();
+
+  for (const entry of visitEntries) {
+    const resolvedSub =
+      entry.submodule_id ??
+      getDefaultSubmoduleForModule(entry.module_id) ??
+      null;
+    const key = buildRowKey(entry.module_id, resolvedSub);
+    let matchedSession = sessionMap.get(key);
+    if (!matchedSession && !resolvedSub) {
+      matchedSession = sessions.find((s) => s.module_id === entry.module_id);
+      if (matchedSession) {
+        usedSessionKeys.add(
+          buildRowKey(matchedSession.module_id ?? 0, matchedSession.sub_module),
+        );
+      }
+    } else if (matchedSession) {
+      usedSessionKeys.add(key);
+    }
+
+    const subDisplay =
+      entry.submodule_name ||
+      (resolvedSub ? getSubmoduleDisplayName(resolvedSub) : null);
+
+    const visitedObjects: VisitedObjectItem[] =
+      entry.visited_objects && entry.visited_objects.length > 0
+        ? entry.visited_objects
+        : entry.visited_object_ids.map((id) => ({
+            object_id: id,
+            equipment_name: null,
+            display_name: id,
+            submodule_id: resolvedSub,
+            visited_at: "",
+          }));
+
+    rows.push({
+      ...entry,
+      submodule_id: resolvedSub,
+      submodule_name: subDisplay,
+      visited_objects: visitedObjects,
+      display_title: formatSubmoduleTitle(
+        entry.module_id,
+        entry.module_name,
+        resolvedSub,
+        subDisplay,
+      ),
+      entry_count: matchedSession?.entry_count ?? 0,
+      total_duration_seconds: matchedSession?.total_duration_seconds ?? null,
+    });
+  }
+
+  for (const s of sessions) {
+    const modId = s.module_id ?? 0;
+    const key = buildRowKey(modId, s.sub_module);
+    if (usedSessionKeys.has(key)) continue;
+
+    const subId = normalizeSubmoduleId(s.sub_module, modId) ?? s.sub_module;
+    const subDisplay = getSubmoduleDisplayName(subId) || s.sub_module;
+    const modName = (modId ? MODULE_ID_TO_NAME[modId] : null) || s.main_module;
+
+    rows.push({
+      module_id: modId,
+      module_name: modName,
+      submodule_id: subId,
+      submodule_name: subDisplay,
+      visited_count: 0,
+      total_objects: null,
+      visited_object_ids: [],
+      visited_objects: [],
+      display_title: formatSubmoduleTitle(modId, modName, subId, subDisplay),
+      entry_count: s.entry_count,
+      total_duration_seconds: s.total_duration_seconds,
+    });
+  }
+
+  if (rows.length > 0) {
+    return rows;
+  }
+
+  const fallbackModId = Number(attempt.module_id) || 1;
+  const fallbackSub = getDefaultSubmoduleForModule(fallbackModId);
+  const fallbackSubName = fallbackSub
+    ? getSubmoduleDisplayName(fallbackSub)
+    : null;
+  const fallbackModName =
+    attempt.module_name ||
+    MODULE_ID_TO_NAME[fallbackModId] ||
+    `Module ${fallbackModId}`;
+
+  return [
+    {
+      module_id: fallbackModId,
+      module_name: fallbackModName,
+      submodule_id: fallbackSub,
+      submodule_name: fallbackSubName,
+      visited_count: 0,
+      total_objects: getModuleTotalObjects(fallbackModId),
+      visited_object_ids: [],
+      visited_objects: [],
+      display_title: formatSubmoduleTitle(
+        fallbackModId,
+        fallbackModName,
+        fallbackSub,
+        fallbackSubName,
+      ),
+      entry_count: 0,
+      total_duration_seconds: null,
+    },
+  ];
+}
