@@ -1067,7 +1067,7 @@ export class PostgresAdapter implements DatabaseAdapter {
     const visitedAt = toUtcIsoString(input.visited_at) || new Date().toISOString();
 
     const catRes = await this.pool.query(
-      `SELECT * FROM equipment_catalog WHERE object_id = $1 LIMIT 1`,
+      `SELECT * FROM equipment_catalog WHERE LOWER(TRIM(object_id)) = LOWER(TRIM($1)) LIMIT 1`,
       [input.object_id],
     );
     const catItem =
@@ -1188,6 +1188,7 @@ export class PostgresAdapter implements DatabaseAdapter {
     catalog_version: string;
     upserted_count: number;
     marked_ineligible_count: number;
+    items_without_name: string[];
     totals_by_submodule: SubmoduleCatalogTotal[];
     sync_log: EquipmentCatalogSyncLog;
   }> {
@@ -1314,6 +1315,14 @@ export class PostgresAdapter implements DatabaseAdapter {
       }
 
       const syncedSubmodules = await this.getSyncedSubmoduleKeys(client);
+      const syncedObjectIds = new Set(input.items.map((x) => x.object_id));
+      const itemsWithoutName = allCatalog
+        .filter(
+          (i) =>
+            syncedObjectIds.has(i.object_id) &&
+            (!i.equipment_name || i.equipment_name.trim() === ""),
+        )
+        .map((i) => i.object_id);
 
       const logRes = await client.query(
         `
@@ -1336,6 +1345,7 @@ export class PostgresAdapter implements DatabaseAdapter {
         catalog_version: input.catalog_version,
         upserted_count: upsertedCount,
         marked_ineligible_count: markedIneligibleCount,
+        items_without_name: itemsWithoutName,
         totals_by_submodule: computeTotalsBySubmodule(
           allCatalog,
           syncedSubmodules,
@@ -1426,7 +1436,12 @@ export class PostgresAdapter implements DatabaseAdapter {
     duration_seconds?: number | null;
     is_open: boolean;
     closed_reason?: string | null;
-  }): Promise<{ created: boolean; entry: ModuleSessionEntry }> {
+  }): Promise<{
+    created: boolean;
+    conflict?: boolean;
+    conflict_reason?: string;
+    entry: ModuleSessionEntry;
+  }> {
     await this.init();
 
     const existingRes = await this.pool.query(
@@ -1472,6 +1487,18 @@ export class PostgresAdapter implements DatabaseAdapter {
     const existing = mapModuleSessionEntryRow(
       existingRes.rows[0] as RawModuleSessionEntryRow,
     );
+
+    if (
+      existing.attempt_id !== input.attempt_id ||
+      existing.user_id !== input.user_id
+    ) {
+      return {
+        created: false,
+        conflict: true,
+        conflict_reason: `Conflict: entry_id "${input.entry_id}" already belongs to attempt_id=${existing.attempt_id}, user_id=${existing.user_id}`,
+        entry: existing,
+      };
+    }
 
     const incomingClosedValid =
       !input.is_open &&

@@ -31,12 +31,12 @@ export function formatTimeSpentLabel(
     !Number.isFinite(durationSeconds) ||
     durationSeconds <= 0
   ) {
-    return "Time Spent: Not Available";
+    return "Time Spent: Not Recorded";
   }
 
   const totalSec = Math.round(durationSeconds);
   if (totalSec <= 0) {
-    return "Time Spent: Not Available";
+    return "Time Spent: Not Recorded";
   }
 
   const hours = Math.floor(totalSec / 3600);
@@ -56,7 +56,9 @@ export function formatObjectsVisitedLabel(
   entry: Pick<ModuleObjectVisitSummary, "visited_count" | "total_objects">,
 ): string {
   const totalDisplay =
-    typeof entry.total_objects === "number" ? entry.total_objects : "—";
+    typeof entry.total_objects === "number"
+      ? entry.total_objects
+      : "Catalog not synced";
   return `Objects visited: ${entry.visited_count} / ${totalDisplay}`;
 }
 
@@ -209,8 +211,10 @@ export function getDisplayObjectVisits(
 
 export default function ObjectVisitsSummary({
   attempt,
+  loadingTelemetry = false,
 }: {
   attempt: Attempt;
+  loadingTelemetry?: boolean;
 }) {
   const entries = getDisplayObjectVisits(attempt);
 
@@ -221,9 +225,16 @@ export default function ObjectVisitsSummary({
           <Boxes size={14} className="text-[#2e7d5b]" />
           <span>Module Object Exploration & Time Tracking</span>
         </div>
-        <span className="text-[11px] font-mono text-slate-500">
-          {entries.length} {entries.length === 1 ? "submodule" : "submodules"}
-        </span>
+        <div className="flex items-center gap-2">
+          {loadingTelemetry && (
+            <span className="text-[10px] font-mono text-slate-400">
+              Syncing...
+            </span>
+          )}
+          <span className="text-[11px] font-mono text-slate-500">
+            {entries.length} {entries.length === 1 ? "submodule" : "submodules"}
+          </span>
+        </div>
       </div>
 
       <div className="space-y-2">
@@ -260,22 +271,31 @@ export default function ObjectVisitsSummary({
               </div>
 
               {items.length > 0 ? (
-                <div className="flex flex-wrap gap-1 pt-0.5">
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
                   {items.map((item) => {
                     const label =
                       item.equipment_name || item.display_name || item.object_id;
-                    const hasReadableName = Boolean(item.equipment_name);
+                    const hasReadableName = Boolean(
+                      item.equipment_name &&
+                        item.equipment_name.trim() !== "" &&
+                        item.equipment_name.trim() !== item.object_id.trim(),
+                    );
                     return (
                       <span
                         key={item.object_id}
                         title={item.object_id}
-                        className={`px-2 py-0.5 rounded border text-[11px] ${
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border text-[11px] ${
                           hasReadableName
                             ? "bg-white border-emerald-200 text-slate-800 font-medium"
                             : "bg-white border-slate-200 text-slate-600 font-mono text-[10px]"
                         }`}
                       >
-                        {label}
+                        <span>{label}</span>
+                        {hasReadableName && (
+                          <span className="text-[10px] font-mono text-slate-400">
+                            ({item.object_id})
+                          </span>
+                        )}
                       </span>
                     );
                   })}

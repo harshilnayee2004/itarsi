@@ -26,6 +26,8 @@ import {
   getDefaultSubmoduleForModule,
   getSubmoduleDisplayName,
   normalizeSubmoduleId,
+  resolveCanonicalSubmodule,
+  resolveModuleFromCatalog,
 } from "../constants";
 import {
   RawUserRow,
@@ -612,12 +614,25 @@ function buildCatalogLookup(
   catalogItems: EquipmentCatalogItem[],
   syncedSubmodules: Set<string> = new Set(),
 ) {
+  const byModSubObj = new Map<string, EquipmentCatalogItem>();
+  const byModObj = new Map<string, EquipmentCatalogItem>();
   const byObjectId = new Map<string, EquipmentCatalogItem>();
+  const byObjectIdLower = new Map<string, EquipmentCatalogItem>();
   const eligibleBySub = new Map<string, number>();
   const eligibleByMod = new Map<number, number>();
 
   for (const item of catalogItems) {
-    byObjectId.set(item.object_id, item);
+    const cleanId = item.object_id.trim();
+    const normSub =
+      normalizeSubmoduleId(item.submodule_id, item.module_id) ??
+      item.submodule_id;
+    byModSubObj.set(
+      `${item.module_id}::${normSub.toLowerCase()}::${cleanId.toLowerCase()}`,
+      item,
+    );
+    byModObj.set(`${item.module_id}::${cleanId.toLowerCase()}`, item);
+    byObjectId.set(cleanId, item);
+    byObjectIdLower.set(cleanId.toLowerCase(), item);
     if (item.is_eligible) {
       const subKey = makeSubmoduleSyncKey(item.module_id, item.submodule_id);
       eligibleBySub.set(subKey, (eligibleBySub.get(subKey) ?? 0) + 1);
@@ -627,6 +642,28 @@ function buildCatalogLookup(
       );
     }
   }
+
+  const findCatalogItem = (
+    objectId: string,
+    moduleId?: number,
+    submoduleId?: string | null,
+  ): EquipmentCatalogItem | undefined => {
+    const cleanId = objectId.trim();
+    const cleanLower = cleanId.toLowerCase();
+    if (moduleId !== undefined && submoduleId) {
+      const normSub =
+        normalizeSubmoduleId(submoduleId, moduleId) ?? submoduleId;
+      const scoped = byModSubObj.get(
+        `${moduleId}::${normSub.toLowerCase()}::${cleanLower}`,
+      );
+      if (scoped) return scoped;
+    }
+    if (moduleId !== undefined) {
+      const modScoped = byModObj.get(`${moduleId}::${cleanLower}`);
+      if (modScoped) return modScoped;
+    }
+    return byObjectId.get(cleanId) ?? byObjectIdLower.get(cleanLower);
+  };
 
   const getSubmoduleTotal = (
     moduleId: number,
@@ -655,7 +692,12 @@ function buildCatalogLookup(
     return sum;
   };
 
-  return { byObjectId, getSubmoduleTotal, getParentModuleTotal };
+  return {
+    byObjectId,
+    findCatalogItem,
+    getSubmoduleTotal,
+    getParentModuleTotal,
+  };
 }
 
 export function groupObjectVisitsBySubmodule(
@@ -663,7 +705,7 @@ export function groupObjectVisitsBySubmodule(
   catalogItems: EquipmentCatalogItem[] = [],
   syncedSubmodules: Set<string> = new Set(),
 ): ModuleObjectVisitSummary[] {
-  const { byObjectId, getSubmoduleTotal } = buildCatalogLookup(
+  const { findCatalogItem, getSubmoduleTotal } = buildCatalogLookup(
     catalogItems,
     syncedSubmodules,
   );
@@ -679,7 +721,7 @@ export function groupObjectVisitsBySubmodule(
   >();
 
   for (const v of visits) {
-    const cat = byObjectId.get(v.object_id);
+    const cat = findCatalogItem(v.object_id, v.module_id, v.submodule_id);
     const effectiveSub =
       normalizeSubmoduleId(v.submodule_id, v.module_id) ||
       (cat && cat.module_id === v.module_id ? cat.submodule_id : null) ||
@@ -734,7 +776,7 @@ export function groupObjectVisitsByModule(
   catalogItems: EquipmentCatalogItem[] = [],
   syncedSubmodules: Set<string> = new Set(),
 ): ModuleObjectVisitSummary[] {
-  const { byObjectId, getParentModuleTotal } = buildCatalogLookup(
+  const { findCatalogItem, getParentModuleTotal } = buildCatalogLookup(
     catalogItems,
     syncedSubmodules,
   );
@@ -749,7 +791,7 @@ export function groupObjectVisitsByModule(
   >();
 
   for (const v of visits) {
-    const cat = byObjectId.get(v.object_id);
+    const cat = findCatalogItem(v.object_id, v.module_id, v.submodule_id);
     const effectiveSub =
       normalizeSubmoduleId(v.submodule_id, v.module_id) ||
       (cat && cat.module_id === v.module_id ? cat.submodule_id : null) ||
@@ -801,7 +843,7 @@ export function buildAttemptObjectVisitsSummary(
   filterSubmoduleId?: string,
   syncedSubmodules: Set<string> = new Set(),
 ): AttemptObjectVisitsSummary {
-  const { byObjectId, getSubmoduleTotal, getParentModuleTotal } =
+  const { findCatalogItem, getSubmoduleTotal, getParentModuleTotal } =
     buildCatalogLookup(catalogItems, syncedSubmodules);
 
   const normFilterSub = filterSubmoduleId
@@ -811,7 +853,7 @@ export function buildAttemptObjectVisitsSummary(
   const enrichedVisits: ObjectVisit[] = [];
   for (const v of visits) {
     if (filterModuleId !== undefined && v.module_id !== filterModuleId) continue;
-    const cat = byObjectId.get(v.object_id);
+    const cat = findCatalogItem(v.object_id, v.module_id, v.submodule_id);
     const effectiveSub =
       normalizeSubmoduleId(v.submodule_id, v.module_id) ||
       (cat && cat.module_id === v.module_id ? cat.submodule_id : null) ||
@@ -954,21 +996,28 @@ export function summarizeModuleSessions(
   >();
 
   for (const e of entries) {
-    const key = `${e.main_module.toLowerCase()}::${e.sub_module.toLowerCase()}`;
+    const resolvedModuleId =
+      e.module_id ??
+      resolveCanonicalSubmodule(e.sub_module)?.module_id ??
+      resolveModuleFromCatalog(null, e.main_module)?.id ??
+      null;
+    const normalizedSub =
+      normalizeSubmoduleId(e.sub_module, resolvedModuleId) ?? e.sub_module;
+    const key = `${resolvedModuleId ?? e.main_module.toLowerCase()}::${normalizedSub.toLowerCase()}`;
     let b = buckets.get(key);
     if (!b) {
       b = {
-        module_id: e.module_id,
+        module_id: resolvedModuleId,
         main_module: e.main_module,
-        sub_module: e.sub_module,
+        sub_module: normalizedSub,
         entry_count: 0,
         valid_closed_count: 0,
         duration_sum: 0,
       };
       buckets.set(key, b);
     }
-    if (b.module_id === null && e.module_id !== null) {
-      b.module_id = e.module_id;
+    if (b.module_id === null && resolvedModuleId !== null) {
+      b.module_id = resolvedModuleId;
     }
     b.entry_count += 1;
     if (isValidClosedModuleSession(e)) {

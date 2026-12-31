@@ -143,6 +143,7 @@ export interface DatabaseAdapter {
     catalog_version: string;
     upserted_count: number;
     marked_ineligible_count: number;
+    items_without_name: string[];
     totals_by_submodule: SubmoduleCatalogTotal[];
     sync_log: EquipmentCatalogSyncLog;
   }>;
@@ -169,7 +170,12 @@ export interface DatabaseAdapter {
     duration_seconds?: number | null;
     is_open: boolean;
     closed_reason?: string | null;
-  }): Promise<{ created: boolean; entry: ModuleSessionEntry }>;
+  }): Promise<{
+    created: boolean;
+    conflict?: boolean;
+    conflict_reason?: string;
+    entry: ModuleSessionEntry;
+  }>;
   getModuleSessionEntries(filters: {
     user_id?: number;
     attempt_id?: number;

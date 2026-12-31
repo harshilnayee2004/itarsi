@@ -1195,12 +1195,16 @@ export class SqliteAdapter implements DatabaseAdapter {
     const visitedAt = toUtcIsoString(input.visited_at) || new Date().toISOString();
 
     const catalogRow = db
-      .prepare(`SELECT * FROM equipment_catalog WHERE object_id = ? LIMIT 1`)
+      .prepare(
+        `SELECT * FROM equipment_catalog WHERE LOWER(TRIM(object_id)) = LOWER(TRIM(?)) LIMIT 1`,
+      )
       .get(input.object_id) as RawEquipmentCatalogRow | undefined;
 
     const resolvedSubmoduleId =
       normalizeSubmoduleId(input.submodule_id, input.module_id) ??
-      catalogRow?.submodule_id ??
+      (catalogRow && catalogRow.module_id === input.module_id
+        ? catalogRow.submodule_id
+        : null) ??
       getDefaultSubmoduleForModule(input.module_id) ??
       null;
 
@@ -1314,6 +1318,7 @@ export class SqliteAdapter implements DatabaseAdapter {
     catalog_version: string;
     upserted_count: number;
     marked_ineligible_count: number;
+    items_without_name: string[];
     totals_by_submodule: SubmoduleCatalogTotal[];
     sync_log: EquipmentCatalogSyncLog;
   }> {
@@ -1449,6 +1454,14 @@ export class SqliteAdapter implements DatabaseAdapter {
       const syncedSubmodules = this.getSyncedSubmoduleKeysSync(db);
       const totals = computeTotalsBySubmodule(allItems, syncedSubmodules);
       const eligibleTotal = allItems.filter((i) => i.is_eligible).length;
+      const syncedObjectIds = new Set(input.items.map((x) => x.object_id));
+      const itemsWithoutName = allItems
+        .filter(
+          (i) =>
+            syncedObjectIds.has(i.object_id) &&
+            (!i.equipment_name || i.equipment_name.trim() === ""),
+        )
+        .map((i) => i.object_id);
 
       const logInfo = db
         .prepare(`
@@ -1472,6 +1485,7 @@ export class SqliteAdapter implements DatabaseAdapter {
         catalog_version: input.catalog_version,
         upserted_count: upsertedCount,
         marked_ineligible_count: markedIneligibleCount,
+        items_without_name: itemsWithoutName,
         totals_by_submodule: totals,
         sync_log: mapEquipmentCatalogSyncLogRow(logRow),
       };
@@ -1548,12 +1562,30 @@ export class SqliteAdapter implements DatabaseAdapter {
     duration_seconds?: number | null;
     is_open: boolean;
     closed_reason?: string | null;
-  }): Promise<{ created: boolean; entry: ModuleSessionEntry }> {
+  }): Promise<{
+    created: boolean;
+    conflict?: boolean;
+    conflict_reason?: string;
+    entry: ModuleSessionEntry;
+  }> {
     const db = this.getDb();
     const nowIso = new Date().toISOString();
     const existing = db
       .prepare(`SELECT * FROM module_session_entries WHERE entry_id = ? LIMIT 1`)
       .get(input.entry_id) as RawModuleSessionEntryRow | undefined;
+
+    if (
+      existing &&
+      (Number(existing.attempt_id) !== input.attempt_id ||
+        Number(existing.user_id) !== input.user_id)
+    ) {
+      return {
+        created: false,
+        conflict: true,
+        conflict_reason: `Conflict: entry_id "${input.entry_id}" already belongs to attempt_id=${existing.attempt_id}, user_id=${existing.user_id}`,
+        entry: mapModuleSessionEntryRow(existing),
+      };
+    }
 
     db.prepare(`
       INSERT INTO module_session_entries (

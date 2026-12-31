@@ -1,7 +1,7 @@
 "use client";
 
-import React from "react";
-import { Attempt } from "@/types";
+import React, { useEffect, useState } from "react";
+import { Attempt, ModuleObjectVisitSummary, ModuleSessionSummary } from "@/types";
 import AssessmentPerformanceView from "../attempts/AssessmentPerformanceView";
 import ObjectVisitsSummary from "../attempts/ObjectVisitsSummary";
 import { generateAttemptPdf } from "@/lib/pdfGenerator";
@@ -18,14 +18,80 @@ export default function AttemptDetailsModal({
   attempt,
   onClose,
 }: AttemptDetailsModalProps) {
+  const [liveObjectVisits, setLiveObjectVisits] = useState<
+    ModuleObjectVisitSummary[] | null
+  >(null);
+  const [liveModuleSessions, setLiveModuleSessions] = useState<
+    ModuleSessionSummary[] | null
+  >(null);
+  const [loadingTelemetry, setLoadingTelemetry] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen || !attempt?.id) {
+      setLiveObjectVisits(null);
+      setLiveModuleSessions(null);
+      setLoadingTelemetry(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+    setLoadingTelemetry(true);
+
+    Promise.all([
+      fetch(`/api/attempts/object-visits?attempt_id=${attempt.id}`, {
+        signal: controller.signal,
+        cache: "no-store",
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null),
+      fetch(`/api/attempts/module-sessions?attempt_id=${attempt.id}`, {
+        signal: controller.signal,
+        cache: "no-store",
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null),
+    ]).then(([visitsData, sessionsData]) => {
+      if (!active) return;
+
+      if (visitsData) {
+        const subBreakdown = Array.isArray(visitsData.by_submodule)
+          ? visitsData.by_submodule
+          : Array.isArray(visitsData.by_module)
+            ? visitsData.by_module
+            : null;
+        if (subBreakdown) {
+          setLiveObjectVisits(subBreakdown);
+        }
+      }
+
+      if (sessionsData && Array.isArray(sessionsData.modules)) {
+        setLiveModuleSessions(sessionsData.modules);
+      }
+
+      setLoadingTelemetry(false);
+    });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [isOpen, attempt?.id]);
+
   if (!isOpen || !attempt) return null;
 
+  const hydratedAttempt: Attempt = {
+    ...attempt,
+    object_visits: liveObjectVisits ?? attempt.object_visits,
+    module_sessions: liveModuleSessions ?? attempt.module_sessions,
+  };
+
   const isPassed =
-    (attempt.assessment_result || attempt.result || "").toUpperCase() ===
+    (hydratedAttempt.assessment_result || hydratedAttempt.result || "").toUpperCase() ===
     "PASS";
 
   const handleDownloadPdf = () => {
-    generateAttemptPdf(attempt);
+    generateAttemptPdf(hydratedAttempt);
   };
 
   return (
@@ -41,7 +107,7 @@ export default function AttemptDetailsModal({
           <div className="flex items-center gap-3">
             <h3 className="text-sm font-bold text-slate-900">
               Attempt Evaluation{" "}
-              <span className="font-mono text-[#2e7d5b]">#{attempt.id}</span>
+              <span className="font-mono text-[#2e7d5b]">#{hydratedAttempt.id}</span>
             </h3>
             <span
               className={`px-2.5 py-0.5 rounded text-[11px] font-mono font-bold uppercase tracking-wider border ${
@@ -50,7 +116,7 @@ export default function AttemptDetailsModal({
                   : "bg-rose-50 text-rose-700 border-rose-200"
               }`}
             >
-              {attempt.assessment_result || attempt.result}
+              {hydratedAttempt.assessment_result || hydratedAttempt.result}
             </span>
           </div>
           <button
@@ -70,7 +136,7 @@ export default function AttemptDetailsModal({
                 Candidate
               </span>
               <strong className="text-slate-900 font-semibold truncate block">
-                {attempt.user_email}
+                {hydratedAttempt.user_email}
               </strong>
             </div>
             <div>
@@ -78,7 +144,7 @@ export default function AttemptDetailsModal({
                 Module
               </span>
               <strong className="text-slate-800 font-semibold block">
-                {attempt.module_name}
+                {hydratedAttempt.module_name}
               </strong>
             </div>
             <div>
@@ -86,14 +152,14 @@ export default function AttemptDetailsModal({
                 Status
               </span>
               <span className="inline-flex items-center gap-1.5 mt-0.5">
-                {(attempt.attempt_status || "").toLowerCase() === "running" ? (
+                {(hydratedAttempt.attempt_status || "").toLowerCase() === "running" ? (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200">
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
                     Running
                   </span>
                 ) : (
                   <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono font-semibold uppercase tracking-wider bg-[#ecfdf5] text-[#246648] border border-[#a7f3d0]">
-                    {attempt.attempt_status || "Ended"}
+                    {hydratedAttempt.attempt_status || "Ended"}
                   </span>
                 )}
               </span>
@@ -103,18 +169,21 @@ export default function AttemptDetailsModal({
                 Timestamp
               </span>
               <span className="text-slate-700">
-                {attempt.started_at
-                  ? new Date(attempt.started_at).toLocaleString()
+                {hydratedAttempt.started_at
+                  ? new Date(hydratedAttempt.started_at).toLocaleString()
                   : "-"}
               </span>
             </div>
           </div>
 
           {/* Per-Module Object Visits */}
-          <ObjectVisitsSummary attempt={attempt} />
+          <ObjectVisitsSummary
+            attempt={hydratedAttempt}
+            loadingTelemetry={loadingTelemetry}
+          />
 
           {/* Assessment Performance View */}
-          <AssessmentPerformanceView attempt={attempt} />
+          <AssessmentPerformanceView attempt={hydratedAttempt} />
         </div>
 
         {/* Footer */}

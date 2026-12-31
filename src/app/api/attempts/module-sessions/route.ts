@@ -214,6 +214,22 @@ export async function POST(request: Request) {
       closed_reason: closedReason,
     });
 
+    if (result.conflict) {
+      return NextResponse.json(
+        {
+          error:
+            result.conflict_reason ||
+            `entry_id "${entryId}" already belongs to a different attempt_id or user_id`,
+          existing_entry: {
+            entry_id: result.entry.entry_id,
+            attempt_id: result.entry.attempt_id,
+            user_id: result.entry.user_id,
+          },
+        },
+        { status: 409 },
+      );
+    }
+
     return NextResponse.json(
       {
         success: true,

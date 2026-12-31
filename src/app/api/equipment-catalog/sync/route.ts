@@ -65,10 +65,14 @@ export async function POST(request: Request) {
       }
 
       const objectId =
-        typeof raw.object_id === "string" ? raw.object_id.trim() : "";
+        typeof raw.object_id === "string" && raw.object_id.trim() !== ""
+          ? raw.object_id.trim()
+          : typeof raw.equipment_id === "string"
+            ? raw.equipment_id.trim()
+            : "";
       if (!objectId) {
         return NextResponse.json(
-          { error: `items[${i}].object_id is required` },
+          { error: `items[${i}].object_id (or equipment_id) is required` },
           { status: 400 },
         );
       }
@@ -133,7 +137,9 @@ export async function POST(request: Request) {
       const equipmentName =
         typeof raw.equipment_name === "string" && raw.equipment_name.trim() !== ""
           ? raw.equipment_name.trim()
-          : null;
+          : typeof raw.display_name === "string" && raw.display_name.trim() !== ""
+            ? raw.display_name.trim()
+            : null;
 
       const isEligible =
         raw.is_eligible === undefined ? true : Boolean(raw.is_eligible);
@@ -156,9 +162,21 @@ export async function POST(request: Request) {
       items: Array.from(dedupedByObjectId.values()),
     });
 
+    const warnings =
+      result.items_without_name.length > 0
+        ? [
+            {
+              code: "MISSING_EQUIPMENT_NAME",
+              message: `${result.items_without_name.length} synced item(s) have no readable equipment_name saved; raw object_id will be used as fallback until names are synced.`,
+              object_ids: result.items_without_name,
+            },
+          ]
+        : [];
+
     return NextResponse.json({
       success: true,
       ...result,
+      warnings,
     });
   } catch (error) {
     console.error("POST /api/equipment-catalog/sync error:", error);

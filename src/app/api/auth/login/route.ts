@@ -61,11 +61,6 @@ export async function POST(request: Request) {
     // Sanitize user (omit password)
     const { password: _pwd, ...safeUser } = finalUser as any;
 
-    const response = NextResponse.json({
-      success: true,
-      user: safeUser,
-    });
-
     // 7 days cookie max age
     const maxAge = 60 * 60 * 24 * 7;
     const sessionPayload = {
@@ -74,6 +69,12 @@ export async function POST(request: Request) {
       role: safeUser.role,
     };
     const sessionValue = Buffer.from(JSON.stringify(sessionPayload)).toString("base64");
+
+    const response = NextResponse.json({
+      success: true,
+      token: sessionValue,
+      user: safeUser,
+    });
 
     response.cookies.set("auth_session", sessionValue, {
       httpOnly: true,
