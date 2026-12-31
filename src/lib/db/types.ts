@@ -129,6 +129,7 @@ export interface DatabaseAdapter {
   syncEquipmentCatalog(input: {
     catalog_version: string;
     synced_by?: string | null;
+    source?: "admin_ui" | "sync_key" | string | null;
     replace_missing_as_ineligible?: boolean;
     is_complete_sync?: boolean;
     items: Array<{
@@ -137,11 +138,15 @@ export interface DatabaseAdapter {
       module_id: number;
       main_module: string;
       submodule_id: string;
+      sub_module_name?: string | null;
       is_eligible: boolean;
     }>;
   }): Promise<{
     catalog_version: string;
     upserted_count: number;
+    created_count: number;
+    updated_count: number;
+    unchanged_count: number;
     marked_ineligible_count: number;
     items_without_name: string[];
     totals_by_submodule: SubmoduleCatalogTotal[];
@@ -156,6 +161,7 @@ export interface DatabaseAdapter {
     totals_by_submodule: SubmoduleCatalogTotal[];
     catalog_version: string | null;
     latest_sync: EquipmentCatalogSyncLog | null;
+    sync_logs: EquipmentCatalogSyncLog[];
   }>;
   upsertModuleSessionEntry(input: {
     entry_id: string;
@@ -281,6 +287,7 @@ export interface RawEquipmentCatalogRow {
   module_id: number;
   main_module: string;
   submodule_id: string;
+  sub_module_name?: string | null;
   is_eligible: boolean | number;
   catalog_version?: string | null;
   created_at: string | Date;
@@ -292,8 +299,13 @@ export interface RawEquipmentCatalogSyncLogRow {
   catalog_version: string;
   synced_at: string | Date;
   synced_by?: string | null;
+  source?: string | null;
   total_items: number;
   eligible_items: number;
+  created_count?: number | null;
+  updated_count?: number | null;
+  unchanged_count?: number | null;
+  marked_ineligible_count?: number | null;
 }
 
 export interface RawModuleSessionEntryRow {

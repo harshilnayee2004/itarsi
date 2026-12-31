@@ -68,7 +68,12 @@
     },
     {
       "key": "objectId",
-      "value": "pantograph_switch",
+      "value": "WAP7_INT_ENV_FAN_LEFT",
+      "type": "string"
+    },
+    {
+      "key": "catalogSyncApiKey",
+      "value": "",
       "type": "string"
     }
   ],
@@ -2171,10 +2176,10 @@
     },
     {
       "name": "7. Equipment Catalog (Dynamic Object Catalog & Sync)",
-      "description": "Manage the dynamic equipment_catalog synced from Unity ModuleCompletionConfigSet.asset. Total object counts are dynamically derived from eligible catalog rows.",
+      "description": "Manage the dynamic equipment_catalog synced from Unity ModuleCompletionConfigSet.asset via Admin Panel upload (/admin/equipment-catalog), Admin API session, or optional X-Catalog-Sync-Key header. Role=crew has read-only access on GET and receives 403 on POST sync.",
       "item": [
         {
-          "name": "[Admin] Sync Equipment Catalog",
+          "name": "[Admin] Sync Equipment Catalog (Admin UI / Session)",
           "request": {
             "method": "POST",
             "header": [
@@ -2185,7 +2190,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"catalog_version\": \"wap7-v1.0.0\",\n  \"replace_missing_as_ineligible\": false,\n  \"items\": [\n    {\n      \"object_id\": \"WAP7_INT_ENV_FAN_LEFT\",\n      \"equipment_name\": \"Loco Pilot Crew Fan\",\n      \"module_id\": 1,\n      \"main_module\": \"Interior\",\n      \"submodule_id\": \"Interior\",\n      \"is_eligible\": true\n    },\n    {\n      \"object_id\": \"WAP7_INT_INST_KAVACH\",\n      \"equipment_name\": \"Kavach (TCAS) Display & Unit\",\n      \"module_id\": 1,\n      \"main_module\": \"Interior\",\n      \"submodule_id\": \"Interior\",\n      \"is_eligible\": true\n    }\n  ]\n}",
+              "raw": "{\n  \"catalog_version\": \"wap7-v1.0.0\",\n  \"replace_missing_as_ineligible\": true,\n  \"is_complete_sync\": true,\n  \"items\": [\n    {\n      \"object_id\": \"WAP7_INT_ENV_FAN_LEFT\",\n      \"equipment_name\": \"Loco Pilot Crew Fan\",\n      \"module_id\": 1,\n      \"main_module\": \"Interior\",\n      \"submodule_id\": \"Interior\",\n      \"sub_module_name\": \"Interior\",\n      \"is_eligible\": true\n    },\n    {\n      \"equipment_id\": \"WAP7_MR2_ITEM_01\",\n      \"display_name\": \"Rectifier Block 2\",\n      \"module_name\": \"Machine Room\",\n      \"sub_module_id\": \"MachineRoom_2\",\n      \"sub_module_name\": \"Machine Room 2\",\n      \"is_eligible\": true\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2203,7 +2208,7 @@
                 "sync"
               ]
             },
-            "description": "Admin-only endpoint. Upserts equipment catalog items by object_id and optionally marks missing items within synced submodules as is_eligible=false without deleting historical names."
+            "description": "Admin-only endpoint (or Admin Panel UI at /admin/equipment-catalog). Accepts Unity aliases (equipment_id->object_id, display_name->equipment_name, sub_module_id->submodule_id, module_name->main_module, sub_module_name). Rejects unknown/conflicting submodules (400). Crew tokens receive 403. Logs source='admin_ui'."
           },
           "response": [
             {
@@ -2211,12 +2216,58 @@
               "status": "OK",
               "code": 200,
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"success\": true,\n  \"catalog_version\": \"wap7-v1.0.0\",\n  \"upserted_count\": 2,\n  \"marked_ineligible_count\": 0,\n  \"totals_by_submodule\": [\n    {\n      \"module_id\": 1,\n      \"main_module\": \"Interior\",\n      \"submodule_id\": \"Interior\",\n      \"eligible_count\": 4,\n      \"total_count\": 4\n    }\n  ]\n}"
+              "body": "{\n  \"success\": true,\n  \"source\": \"admin_ui\",\n  \"catalog_version\": \"wap7-v1.0.0\",\n  \"upserted_count\": 2,\n  \"created_count\": 1,\n  \"updated_count\": 0,\n  \"unchanged_count\": 1,\n  \"marked_ineligible_count\": 0,\n  \"items_without_name\": [],\n  \"totals_by_submodule\": [\n    {\n      \"module_id\": 1,\n      \"main_module\": \"Interior\",\n      \"submodule_id\": \"Interior\",\n      \"eligible_count\": 4,\n      \"total_count\": 4,\n      \"is_synced\": true\n    }\n  ],\n  \"warnings\": []\n}"
+            },
+            {
+              "name": "403 Forbidden - Crew Session Rejected",
+              "status": "Forbidden",
+              "code": 403,
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"error\": \"Administrator privileges required. Crew users cannot sync the catalog.\"\n}"
             }
           ]
         },
         {
-          "name": "[Auth] Get Equipment Catalog",
+          "name": "[Unity Tool] Sync Equipment Catalog via X-Catalog-Sync-Key",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Catalog-Sync-Key",
+                "value": "{{catalogSyncApiKey}}",
+                "description": "Server-to-server secret matching env CATALOG_SYNC_API_KEY (constant-time comparison). Authorizes ONLY catalog sync; disabled if env var is unset."
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"catalog_version\": \"wap7-unity-ci-v1\",\n  \"replace_missing_as_ineligible\": true,\n  \"is_complete_sync\": true,\n  \"items\": [\n    {\n      \"equipment_id\": \"WAP7_INT_ENV_FAN_LEFT\",\n      \"display_name\": \"Loco Pilot Crew Fan\",\n      \"module_name\": \"Interior\",\n      \"sub_module_id\": \"Interior\",\n      \"sub_module_name\": \"Interior\",\n      \"is_eligible\": true\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/equipment-catalog/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "equipment-catalog",
+                "sync"
+              ]
+            },
+            "description": "Optional server-to-server catalog sync for Unity's export tool using X-Catalog-Sync-Key compared against CATALOG_SYNC_API_KEY in constant time. Logs source='sync_key'. Crew tokens still get 403."
+          },
+          "response": []
+        },
+        {
+          "name": "[Crew / Admin] Get Equipment Catalog (Read-Only)",
           "request": {
             "method": "GET",
             "header": [],
@@ -2244,7 +2295,7 @@
                 }
               ]
             },
-            "description": "Authenticated endpoint returning equipment items, active eligible totals per submodule, and latest catalog version metadata."
+            "description": "Read-only authenticated endpoint accessible by both role=crew and role=admin. Returns item names, module/submodule metadata (including sub_module_name), eligibility, per-submodule totals, and catalog_version."
           },
           "response": []
         }

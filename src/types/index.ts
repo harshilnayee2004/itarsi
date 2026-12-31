@@ -66,6 +66,7 @@ export interface EquipmentCatalogItem {
   module_id: number;
   main_module: string;
   submodule_id: string;
+  sub_module_name?: string | null;
   is_eligible: boolean;
   catalog_version: string | null;
   created_at: string;
@@ -77,8 +78,13 @@ export interface EquipmentCatalogSyncLog {
   catalog_version: string;
   synced_at: string;
   synced_by: string | null;
+  source?: string | null;
   total_items: number;
   eligible_items: number;
+  created_count?: number;
+  updated_count?: number;
+  unchanged_count?: number;
+  marked_ineligible_count?: number;
 }
 
 export interface SubmoduleCatalogTotal {

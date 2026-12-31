@@ -10,6 +10,7 @@ import {
   Users,
   Timer,
   ClipboardList,
+  Boxes,
   LogOut,
   Menu,
   X,
@@ -33,6 +34,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
     { label: "Users", href: "/admin/users", icon: Users },
     { label: "Attempts", href: "/admin/attempts", icon: Timer },
     { label: "Questionnaire", href: "/admin/questionnaire", icon: ClipboardList },
+    { label: "Equipment Catalog", href: "/admin/equipment-catalog", icon: Boxes },
   ];
 
   const handleLogout = async () => {

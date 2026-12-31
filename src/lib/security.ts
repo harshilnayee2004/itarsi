@@ -22,6 +22,24 @@ export function generateResetToken(): string {
   return crypto.randomBytes(32).toString("hex");
 }
 
+/**
+ * Compares two secret strings in constant time using zero-padded fixed buffers.
+ */
+export function verifyConstantTimeSecret(
+  provided: string,
+  expected: string,
+): boolean {
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  const maxLen = Math.max(a.length, b.length, 1);
+  const bufA = Buffer.alloc(maxLen);
+  const bufB = Buffer.alloc(maxLen);
+  a.copy(bufA);
+  b.copy(bufB);
+  const equal = crypto.timingSafeEqual(bufA, bufB);
+  return equal && a.length === b.length && a.length > 0;
+}
+
 export interface PasswordPolicyResult {
   valid: boolean;
   errors: string[];

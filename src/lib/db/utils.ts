@@ -536,6 +536,10 @@ export function mapEquipmentCatalogRow(
     module_id: Number(row.module_id),
     main_module: String(row.main_module),
     submodule_id: String(row.submodule_id),
+    sub_module_name:
+      row.sub_module_name ??
+      getSubmoduleDisplayName(String(row.submodule_id)) ??
+      null,
     is_eligible: Boolean(row.is_eligible),
     catalog_version: row.catalog_version ?? null,
     created_at:
@@ -554,8 +558,26 @@ export function mapEquipmentCatalogSyncLogRow(
     synced_at:
       toUtcIsoString(row.synced_at) || new Date().toISOString(),
     synced_by: row.synced_by ?? null,
+    source: row.source ?? null,
     total_items: Number(row.total_items),
     eligible_items: Number(row.eligible_items),
+    created_count:
+      row.created_count !== null && row.created_count !== undefined
+        ? Number(row.created_count)
+        : undefined,
+    updated_count:
+      row.updated_count !== null && row.updated_count !== undefined
+        ? Number(row.updated_count)
+        : undefined,
+    unchanged_count:
+      row.unchanged_count !== null && row.unchanged_count !== undefined
+        ? Number(row.unchanged_count)
+        : undefined,
+    marked_ineligible_count:
+      row.marked_ineligible_count !== null &&
+      row.marked_ineligible_count !== undefined
+        ? Number(row.marked_ineligible_count)
+        : undefined,
   };
 }
 
@@ -597,13 +619,87 @@ export function computeTotalsBySubmodule(
   );
 }
 
+export function normalizeLegacyModuleFields(
+  rawSub?: string | null,
+  rawModuleId?: number | null,
+  rawMainModule?: string | null,
+): {
+  module_id: number | null;
+  main_module: string;
+  submodule_id: string | null;
+} {
+  const validModuleId =
+    rawModuleId !== null &&
+    rawModuleId !== undefined &&
+    Number.isFinite(Number(rawModuleId))
+      ? Number(rawModuleId)
+      : null;
+  const cleanMain =
+    typeof rawMainModule === "string" ? rawMainModule.trim() : "";
+  const cleanSub = typeof rawSub === "string" ? rawSub.trim() : "";
+
+  const canonical = cleanSub
+    ? (resolveCanonicalSubmodule(cleanSub, validModuleId) ??
+        (validModuleId === null ? resolveCanonicalSubmodule(cleanSub) : null))
+    : null;
+
+  const resolvedModuleId =
+    validModuleId ??
+    canonical?.module_id ??
+    resolveModuleFromCatalog(null, cleanMain)?.id ??
+    null;
+
+  const normalizedSub = cleanSub
+    ? (canonical?.submodule_id ??
+        normalizeSubmoduleId(cleanSub, resolvedModuleId) ??
+        cleanSub)
+    : null;
+
+  const normalizedMain = canonical?.main_module ?? cleanMain;
+
+  return {
+    module_id: resolvedModuleId,
+    main_module: normalizedMain,
+    submodule_id: normalizedSub,
+  };
+}
+
+export function filterModuleSessionEntries(
+  entries: ModuleSessionEntry[],
+  filters: {
+    module_id?: number;
+    sub_module?: string;
+  },
+): ModuleSessionEntry[] {
+  let result = entries;
+  if (filters.module_id !== undefined) {
+    result = result.filter((e) => e.module_id === filters.module_id);
+  }
+  if (filters.sub_module) {
+    const targetSub =
+      normalizeSubmoduleId(filters.sub_module, filters.module_id) ??
+      filters.sub_module;
+    result = result.filter((e) => {
+      const normEntry =
+        normalizeSubmoduleId(e.sub_module, e.module_id) ?? e.sub_module;
+      return normEntry.toLowerCase() === targetSub.toLowerCase();
+    });
+  }
+  return result;
+}
+
 export function mapObjectVisitRow(row: RawObjectVisitRow): ObjectVisit {
+  const norm = normalizeLegacyModuleFields(
+    row.submodule_id ?? null,
+    Number(row.module_id),
+    null,
+  );
   return {
     id: Number(row.id),
     attempt_id: Number(row.attempt_id),
     user_id: Number(row.user_id),
     module_id: Number(row.module_id),
-    submodule_id: row.submodule_id ?? null,
+    submodule_id: norm.submodule_id,
     object_id: String(row.object_id),
     visited_at:
       toUtcIsoString(row.visited_at) || new Date().toISOString(),
@@ -953,17 +1049,21 @@ export function isValidClosedModuleSession(entry: ModuleSessionEntry): boolean {
 export function mapModuleSessionEntryRow(
   row: RawModuleSessionEntryRow,
 ): ModuleSessionEntry {
+  const norm = normalizeLegacyModuleFields(
+    row.sub_module,
+    row.module_id !== null && row.module_id !== undefined
+      ? Number(row.module_id)
+      : null,
+    row.main_module,
+  );
   return {
     id: Number(row.id),
     entry_id: String(row.entry_id),
     user_id: Number(row.user_id),
     attempt_id: Number(row.attempt_id),
-    module_id:
-      row.module_id !== null && row.module_id !== undefined
-        ? Number(row.module_id)
-        : null,
-    main_module: String(row.main_module),
-    sub_module: String(row.sub_module),
+    module_id: norm.module_id,
+    main_module: norm.main_module || String(row.main_module || ""),
+    sub_module: norm.submodule_id ?? String(row.sub_module || ""),
     entry_sequence: Number(row.entry_sequence),
     entry_timestamp_utc: String(row.entry_timestamp_utc),
     exit_timestamp_utc: row.exit_timestamp_utc ?? null,

@@ -38,6 +38,8 @@ import {
   isValidClosedModuleSession,
   groupObjectVisitsBySubmodule,
   buildAttemptObjectVisitsSummary,
+  filterModuleSessionEntries,
+  normalizeLegacyModuleFields,
   mapQuestionRow,
   mapQuestionnaireResultRow,
   resolveUserPermissions,
@@ -47,6 +49,7 @@ import {
 } from "./utils";
 import {
   ALL_MODULE_PERMISSION_FIELDS,
+  CANONICAL_SUBMODULES,
   VERIFIED_SEED_EQUIPMENT,
   getDefaultSubmoduleForModule,
   normalizeSubmoduleId,
@@ -240,11 +243,13 @@ export class PostgresAdapter implements DatabaseAdapter {
           module_id INTEGER NOT NULL,
           main_module VARCHAR(100) NOT NULL,
           submodule_id VARCHAR(100) NOT NULL,
+          sub_module_name VARCHAR(255) DEFAULT NULL,
           is_eligible BOOLEAN NOT NULL DEFAULT TRUE,
           catalog_version VARCHAR(100) DEFAULT NULL,
           created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
           updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
+        ALTER TABLE equipment_catalog ADD COLUMN IF NOT EXISTS sub_module_name VARCHAR(255) DEFAULT NULL;
         CREATE UNIQUE INDEX IF NOT EXISTS idx_equipment_catalog_object_id ON equipment_catalog(object_id);
         CREATE INDEX IF NOT EXISTS idx_equipment_catalog_mod_sub_elig ON equipment_catalog(module_id, submodule_id, is_eligible);
 
@@ -253,9 +258,19 @@ export class PostgresAdapter implements DatabaseAdapter {
           catalog_version VARCHAR(100) NOT NULL,
           synced_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
           synced_by VARCHAR(255) DEFAULT NULL,
+          source VARCHAR(50) DEFAULT 'admin_ui',
           total_items INTEGER NOT NULL DEFAULT 0,
-          eligible_items INTEGER NOT NULL DEFAULT 0
+          eligible_items INTEGER NOT NULL DEFAULT 0,
+          created_count INTEGER NOT NULL DEFAULT 0,
+          updated_count INTEGER NOT NULL DEFAULT 0,
+          unchanged_count INTEGER NOT NULL DEFAULT 0,
+          marked_ineligible_count INTEGER NOT NULL DEFAULT 0
         );
+        ALTER TABLE equipment_catalog_sync_logs ADD COLUMN IF NOT EXISTS source VARCHAR(50) DEFAULT 'admin_ui';
+        ALTER TABLE equipment_catalog_sync_logs ADD COLUMN IF NOT EXISTS created_count INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE equipment_catalog_sync_logs ADD COLUMN IF NOT EXISTS updated_count INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE equipment_catalog_sync_logs ADD COLUMN IF NOT EXISTS unchanged_count INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE equipment_catalog_sync_logs ADD COLUMN IF NOT EXISTS marked_ineligible_count INTEGER NOT NULL DEFAULT 0;
 
         CREATE TABLE IF NOT EXISTS equipment_catalog_submodule_syncs (
           id SERIAL PRIMARY KEY,
@@ -297,13 +312,16 @@ export class PostgresAdapter implements DatabaseAdapter {
         await client.query(
           `
           INSERT INTO equipment_catalog (
-            object_id, equipment_name, module_id, main_module, submodule_id, is_eligible, catalog_version
-          ) VALUES ($1, $2, $3, $4, $5, TRUE, 'seed_verified_v1')
+            object_id, equipment_name, module_id, main_module, submodule_id, sub_module_name, is_eligible, catalog_version
+          ) VALUES ($1, $2, $3, $4, $5, $6, TRUE, 'seed_verified_v1')
           ON CONFLICT (object_id) DO NOTHING
           `,
-          [eq.object_id, eq.equipment_name, eq.module_id, eq.main_module, eq.submodule_id],
+          [eq.object_id, eq.equipment_name, eq.module_id, eq.main_module, eq.submodule_id, eq.submodule_id],
         );
       }
+
+      // Idempotently normalize legacy Unity submodule spellings (e.g. "MachineRoom_2" -> "Machine_Room_2")
+      await this.normalizeLegacySubmoduleRows(client);
 
       // Check if users table is empty and seed if needed
       const countRes = await client.query(
@@ -315,6 +333,68 @@ export class PostgresAdapter implements DatabaseAdapter {
       }
     } finally {
       client.release();
+    }
+  }
+
+  private async normalizeLegacySubmoduleRows(client: any): Promise<void> {
+    const canonicalSubs = CANONICAL_SUBMODULES.map((c) => c.submodule_id);
+    const canonicalMains = Array.from(
+      new Set(CANONICAL_SUBMODULES.map((c) => c.main_module)),
+    );
+
+    const visitRes = await client.query(
+      `SELECT id, module_id, submodule_id FROM object_visits
+       WHERE submodule_id IS NOT NULL
+         AND NOT (submodule_id = ANY($1::text[]))`,
+      [canonicalSubs],
+    );
+    for (const vr of visitRes.rows) {
+      const norm = normalizeLegacyModuleFields(
+        vr.submodule_id,
+        vr.module_id !== null && vr.module_id !== undefined
+          ? Number(vr.module_id)
+          : null,
+        null,
+      );
+      if (norm.submodule_id && norm.submodule_id !== vr.submodule_id) {
+        await client.query(
+          `UPDATE object_visits SET submodule_id = $1 WHERE id = $2`,
+          [norm.submodule_id, vr.id],
+        );
+      }
+    }
+
+    const sessionRes = await client.query(
+      `SELECT id, module_id, main_module, sub_module FROM module_session_entries
+       WHERE module_id IS NULL
+          OR NOT (sub_module = ANY($1::text[]))
+          OR NOT (main_module = ANY($2::text[]))`,
+      [canonicalSubs, canonicalMains],
+    );
+    for (const sr of sessionRes.rows) {
+      const curMod =
+        sr.module_id !== null && sr.module_id !== undefined
+          ? Number(sr.module_id)
+          : null;
+      const norm = normalizeLegacyModuleFields(
+        sr.sub_module,
+        curMod,
+        sr.main_module,
+      );
+      const nextSub = norm.submodule_id ?? String(sr.sub_module);
+      const nextMain = norm.main_module || String(sr.main_module);
+      if (
+        norm.module_id !== curMod ||
+        nextMain !== String(sr.main_module) ||
+        nextSub !== String(sr.sub_module)
+      ) {
+        await client.query(
+          `UPDATE module_session_entries
+           SET module_id = $1, main_module = $2, sub_module = $3
+           WHERE id = $4`,
+          [norm.module_id, nextMain, nextSub, sr.id],
+        );
+      }
     }
   }
 
@@ -1174,6 +1254,7 @@ export class PostgresAdapter implements DatabaseAdapter {
   public async syncEquipmentCatalog(input: {
     catalog_version: string;
     synced_by?: string | null;
+    source?: "admin_ui" | "sync_key" | string | null;
     replace_missing_as_ineligible?: boolean;
     is_complete_sync?: boolean;
     items: Array<{
@@ -1182,17 +1263,22 @@ export class PostgresAdapter implements DatabaseAdapter {
       module_id: number;
       main_module: string;
       submodule_id: string;
+      sub_module_name?: string | null;
       is_eligible: boolean;
     }>;
   }): Promise<{
     catalog_version: string;
     upserted_count: number;
+    created_count: number;
+    updated_count: number;
+    unchanged_count: number;
     marked_ineligible_count: number;
     items_without_name: string[];
     totals_by_submodule: SubmoduleCatalogTotal[];
     sync_log: EquipmentCatalogSyncLog;
   }> {
     await this.init();
+    const syncSource = input.source || "admin_ui";
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -1205,6 +1291,9 @@ export class PostgresAdapter implements DatabaseAdapter {
 
       const syncedByScope = new Map<string, Set<string>>();
       let upsertedCount = 0;
+      let createdCount = 0;
+      let updatedCount = 0;
+      let unchangedCount = 0;
 
       for (const item of input.items) {
         const existing = existingByObj.get(item.object_id);
@@ -1213,32 +1302,78 @@ export class PostgresAdapter implements DatabaseAdapter {
           item.equipment_name.trim() !== "";
         const resolvedName = hasIncomingName
           ? item.equipment_name!.trim()
-          : (existing?.equipment_name ?? null);
+          : (existing?.equipment_name && String(existing.equipment_name).trim() !== ""
+              ? String(existing.equipment_name)
+              : null);
 
-        await client.query(
-          `
-          INSERT INTO equipment_catalog (
-            object_id, equipment_name, module_id, main_module, submodule_id, is_eligible, catalog_version
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-          ON CONFLICT (object_id) DO UPDATE SET
-            equipment_name = COALESCE(NULLIF(TRIM(EXCLUDED.equipment_name), ''), equipment_catalog.equipment_name),
-            module_id = EXCLUDED.module_id,
-            main_module = EXCLUDED.main_module,
-            submodule_id = EXCLUDED.submodule_id,
-            is_eligible = EXCLUDED.is_eligible,
-            catalog_version = EXCLUDED.catalog_version,
-            updated_at = CURRENT_TIMESTAMP
-          `,
-          [
-            item.object_id,
-            resolvedName,
-            item.module_id,
-            item.main_module,
-            item.submodule_id,
-            Boolean(item.is_eligible),
-            input.catalog_version,
-          ],
-        );
+        const hasIncomingSubName =
+          typeof item.sub_module_name === "string" &&
+          item.sub_module_name.trim() !== "";
+        const resolvedSubName = hasIncomingSubName
+          ? item.sub_module_name!.trim()
+          : (existing?.sub_module_name &&
+              String(existing.sub_module_name).trim() !== ""
+              ? String(existing.sub_module_name)
+              : null);
+
+        if (!existing) {
+          await client.query(
+            `
+            INSERT INTO equipment_catalog (
+              object_id, equipment_name, module_id, main_module, submodule_id, sub_module_name, is_eligible, catalog_version
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            `,
+            [
+              item.object_id,
+              resolvedName,
+              item.module_id,
+              item.main_module,
+              item.submodule_id,
+              resolvedSubName,
+              Boolean(item.is_eligible),
+              input.catalog_version,
+            ],
+          );
+          createdCount += 1;
+        } else {
+          const isSame =
+            (existing.equipment_name ?? null) === resolvedName &&
+            Number(existing.module_id) === item.module_id &&
+            String(existing.main_module) === item.main_module &&
+            String(existing.submodule_id) === item.submodule_id &&
+            (existing.sub_module_name ?? null) === resolvedSubName &&
+            Boolean(existing.is_eligible) === Boolean(item.is_eligible);
+
+          if (isSame) {
+            unchangedCount += 1;
+          } else {
+            await client.query(
+              `
+              UPDATE equipment_catalog SET
+                equipment_name = $2,
+                module_id = $3,
+                main_module = $4,
+                submodule_id = $5,
+                sub_module_name = $6,
+                is_eligible = $7,
+                catalog_version = $8,
+                updated_at = CURRENT_TIMESTAMP
+              WHERE object_id = $1
+              `,
+              [
+                item.object_id,
+                resolvedName,
+                item.module_id,
+                item.main_module,
+                item.submodule_id,
+                resolvedSubName,
+                Boolean(item.is_eligible),
+                input.catalog_version,
+              ],
+            );
+            updatedCount += 1;
+          }
+        }
         upsertedCount += 1;
 
         const scopeKey = `${item.module_id}::${item.submodule_id}`;
@@ -1327,15 +1462,21 @@ export class PostgresAdapter implements DatabaseAdapter {
       const logRes = await client.query(
         `
         INSERT INTO equipment_catalog_sync_logs (
-          catalog_version, synced_by, total_items, eligible_items
-        ) VALUES ($1, $2, $3, $4)
+          catalog_version, synced_by, source, total_items, eligible_items,
+          created_count, updated_count, unchanged_count, marked_ineligible_count
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         RETURNING *
         `,
         [
           input.catalog_version,
           input.synced_by ?? null,
+          syncSource,
           allCatalog.length,
           eligibleItemsCount,
+          createdCount,
+          updatedCount,
+          unchangedCount,
+          markedIneligibleCount,
         ],
       );
 
@@ -1344,6 +1485,9 @@ export class PostgresAdapter implements DatabaseAdapter {
       return {
         catalog_version: input.catalog_version,
         upserted_count: upsertedCount,
+        created_count: createdCount,
+        updated_count: updatedCount,
+        unchanged_count: unchangedCount,
         marked_ineligible_count: markedIneligibleCount,
         items_without_name: itemsWithoutName,
         totals_by_submodule: computeTotalsBySubmodule(
@@ -1371,6 +1515,7 @@ export class PostgresAdapter implements DatabaseAdapter {
     totals_by_submodule: SubmoduleCatalogTotal[];
     catalog_version: string | null;
     latest_sync: EquipmentCatalogSyncLog | null;
+    sync_logs: EquipmentCatalogSyncLog[];
   }> {
     await this.init();
     const res = await this.pool.query(
@@ -1401,14 +1546,12 @@ export class PostgresAdapter implements DatabaseAdapter {
     });
 
     const logRes = await this.pool.query(
-      "SELECT * FROM equipment_catalog_sync_logs ORDER BY id DESC LIMIT 1",
+      "SELECT * FROM equipment_catalog_sync_logs ORDER BY id DESC LIMIT 10",
     );
-    const latestSync =
-      logRes.rows.length > 0
-        ? mapEquipmentCatalogSyncLogRow(
-            logRes.rows[0] as RawEquipmentCatalogSyncLogRow,
-          )
-        : null;
+    const syncLogs = (logRes.rows as RawEquipmentCatalogSyncLogRow[]).map(
+      mapEquipmentCatalogSyncLogRow,
+    );
+    const latestSync = syncLogs.length > 0 ? syncLogs[0] : null;
 
     const syncedSubmodules = await this.getSyncedSubmoduleKeys();
 
@@ -1420,6 +1563,7 @@ export class PostgresAdapter implements DatabaseAdapter {
       ),
       catalog_version: latestSync?.catalog_version ?? null,
       latest_sync: latestSync,
+      sync_logs: syncLogs,
     };
   }
 
@@ -1577,17 +1721,6 @@ export class PostgresAdapter implements DatabaseAdapter {
       conditions.push(`attempt_id = $${idx++}`);
       params.push(filters.attempt_id);
     }
-    if (filters.module_id !== undefined) {
-      conditions.push(`module_id = $${idx++}`);
-      params.push(filters.module_id);
-    }
-    if (filters.sub_module) {
-      const normSub = normalizeSubmoduleId(filters.sub_module, filters.module_id);
-      if (normSub) {
-        conditions.push(`LOWER(sub_module) = LOWER($${idx++})`);
-        params.push(normSub);
-      }
-    }
 
     const whereSql =
       conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
@@ -1596,8 +1729,9 @@ export class PostgresAdapter implements DatabaseAdapter {
       params,
     );
 
-    const entries = (res.rows as RawModuleSessionEntryRow[]).map(
-      mapModuleSessionEntryRow,
+    const entries = filterModuleSessionEntries(
+      (res.rows as RawModuleSessionEntryRow[]).map(mapModuleSessionEntryRow),
+      filters,
     );
     return {
       entries,

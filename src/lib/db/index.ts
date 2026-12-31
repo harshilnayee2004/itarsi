@@ -196,6 +196,7 @@ export async function getObjectVisitsByAttempt(
 export async function syncEquipmentCatalog(input: {
   catalog_version: string;
   synced_by?: string | null;
+  source?: "admin_ui" | "sync_key" | string | null;
   replace_missing_as_ineligible?: boolean;
   is_complete_sync?: boolean;
   items: Array<{
@@ -204,11 +205,15 @@ export async function syncEquipmentCatalog(input: {
     module_id: number;
     main_module: string;
     submodule_id: string;
+    sub_module_name?: string | null;
     is_eligible: boolean;
   }>;
 }): Promise<{
   catalog_version: string;
   upserted_count: number;
+  created_count: number;
+  updated_count: number;
+  unchanged_count: number;
   marked_ineligible_count: number;
   items_without_name: string[];
   totals_by_submodule: SubmoduleCatalogTotal[];
@@ -227,6 +232,7 @@ export async function getEquipmentCatalog(filters?: {
   totals_by_submodule: SubmoduleCatalogTotal[];
   catalog_version: string | null;
   latest_sync: EquipmentCatalogSyncLog | null;
+  sync_logs: EquipmentCatalogSyncLog[];
 }> {
   const adapter = getAdapter();
   return adapter.getEquipmentCatalog(filters);

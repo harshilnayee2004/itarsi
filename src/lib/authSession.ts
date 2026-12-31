@@ -1,6 +1,7 @@
-import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { NextResponse } from "next/server";
 import { getUserById } from "@/lib/db";
+import { verifyConstantTimeSecret } from "@/lib/security";
 import type { User } from "@/types";
 
 async function extractSessionToken(request?: Request): Promise<string | null> {
@@ -8,7 +9,7 @@ async function extractSessionToken(request?: Request): Promise<string | null> {
     const authHeader =
       request.headers.get("authorization") ||
       request.headers.get("Authorization");
-    if (authHeader && authHeader.toLowerCase().startsWith("bearer ")) {
+    if (authHeader?.toLowerCase().startsWith("bearer ")) {
       const token = authHeader.slice(7).trim();
       if (token) return token;
     }
@@ -77,4 +78,90 @@ export async function requireAdminUser(
     };
   }
   return { user };
+}
+
+/**
+ * Authorizes ONLY POST /api/equipment-catalog/sync:
+ * - Crew sessions ALWAYS receive 403 Forbidden.
+ * - Logged-in admin session -> source: "admin_ui".
+ * - Optional server-to-server header `X-Catalog-Sync-Key` matching env `CATALOG_SYNC_API_KEY`
+ *   in constant time -> source: "sync_key" (disabled when CATALOG_SYNC_API_KEY is unset).
+ */
+export async function authorizeCatalogSyncRequest(request: Request): Promise<
+  | {
+      authorized: true;
+      source: "admin_ui" | "sync_key";
+      syncedBy: string;
+    }
+  | {
+      authorized: false;
+      errorResponse: NextResponse;
+    }
+> {
+  const sessionUser = await getAuthenticatedUserFromRequest(request);
+  if (sessionUser && sessionUser.role !== "admin") {
+    return {
+      authorized: false,
+      errorResponse: NextResponse.json(
+        {
+          error:
+            "Administrator privileges required. Crew users cannot sync the catalog.",
+        },
+        { status: 403 },
+      ),
+    };
+  }
+
+  const providedSyncKey =
+    request.headers.get("x-catalog-sync-key") ||
+    request.headers.get("X-Catalog-Sync-Key");
+
+  if (providedSyncKey !== null && providedSyncKey.trim() !== "") {
+    const expectedSyncKey = (process.env.CATALOG_SYNC_API_KEY || "").trim();
+    if (!expectedSyncKey) {
+      return {
+        authorized: false,
+        errorResponse: NextResponse.json(
+          {
+            error:
+              "X-Catalog-Sync-Key authentication is disabled because CATALOG_SYNC_API_KEY is not configured.",
+          },
+          { status: 403 },
+        ),
+      };
+    }
+    if (!verifyConstantTimeSecret(providedSyncKey.trim(), expectedSyncKey)) {
+      return {
+        authorized: false,
+        errorResponse: NextResponse.json(
+          { error: "Invalid X-Catalog-Sync-Key." },
+          { status: 403 },
+        ),
+      };
+    }
+    return {
+      authorized: true,
+      source: "sync_key",
+      syncedBy: "unity_sync_key",
+    };
+  }
+
+  if (sessionUser && sessionUser.role === "admin") {
+    return {
+      authorized: true,
+      source: "admin_ui",
+      syncedBy: sessionUser.email,
+    };
+  }
+
+  return {
+    authorized: false,
+    errorResponse: NextResponse.json(
+      {
+        error:
+          "Authentication required. Log in as an administrator or provide a valid X-Catalog-Sync-Key.",
+      },
+      { status: 401 },
+    ),
+  };
 }

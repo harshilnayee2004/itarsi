@@ -134,21 +134,21 @@ export const CANONICAL_SUBMODULES: CanonicalSubmoduleDef[] = [
     main_module: "Exterior",
     submodule_id: "Exterior_Top",
     display_name: "Exterior Top",
-    aliases: ["exterior_top", "exterior top", "top", "top_view", "top view", "exterior_top_view", "2-1"],
+    aliases: ["exterior_top", "exterior top", "exteriortop", "top", "top_view", "top view", "topview", "exterior_top_view", "2-1"],
   },
   {
     module_id: 2,
     main_module: "Exterior",
     submodule_id: "Exterior_Right",
     display_name: "Exterior Right",
-    aliases: ["exterior_right", "exterior right", "right", "right_view", "right view", "exterior_right_view", "2-2"],
+    aliases: ["exterior_right", "exterior right", "exteriorright", "right", "right_view", "right view", "rightview", "exterior_right_view", "2-2"],
   },
   {
     module_id: 2,
     main_module: "Exterior",
     submodule_id: "Exterior_Front",
     display_name: "Exterior Front",
-    aliases: ["exterior_front", "exterior front", "front", "front_view", "front view", "exterior_front_view", "2-3"],
+    aliases: ["exterior_front", "exterior front", "exteriorfront", "front", "front_view", "front view", "frontview", "exterior_front_view", "2-3"],
   },
   {
     module_id: 2,
@@ -160,6 +160,8 @@ export const CANONICAL_SUBMODULES: CanonicalSubmoduleDef[] = [
       "exterior under frame",
       "exterior under frame (bottom view)",
       "exterior_underframe",
+      "exteriorunderframe",
+      "exterior_under_frame_bottom",
       "underframe",
       "under_frame",
       "under frame",
@@ -167,6 +169,7 @@ export const CANONICAL_SUBMODULES: CanonicalSubmoduleDef[] = [
       "bottom",
       "bottom_view",
       "bottom view",
+      "bottomview",
       "exterior_under_frame_view",
       "2-4",
     ],
@@ -176,28 +179,28 @@ export const CANONICAL_SUBMODULES: CanonicalSubmoduleDef[] = [
     main_module: "Starting Procedure",
     submodule_id: "Starting_Procedure",
     display_name: "Starting Procedure",
-    aliases: ["starting_procedure", "starting procedure", "starting", "starting_procedure_mode", "3-1"],
+    aliases: ["starting_procedure", "starting procedure", "startingprocedure", "starting", "starting_procedure_mode", "3-1"],
   },
   {
     module_id: 4,
     main_module: "Node Information",
     submodule_id: "Node_Information",
     display_name: "Node Information",
-    aliases: ["node_information", "node information", "node", "node_animation_mode", "4-1"],
+    aliases: ["node_information", "node information", "nodeinformation", "node", "node_animation_mode", "4-1"],
   },
   {
     module_id: 5,
     main_module: "Machine Room",
     submodule_id: "Machine_Room_1",
     display_name: "Machine Room 1",
-    aliases: ["machine_room_1", "machine room 1", "machine_room1", "machineroom1", "mr1", "5-1"],
+    aliases: ["machine_room_1", "machine room 1", "machine_room1", "machineroom_1", "machineroom1", "mr1", "5-1"],
   },
   {
     module_id: 5,
     main_module: "Machine Room",
     submodule_id: "Machine_Room_2",
     display_name: "Machine Room 2",
-    aliases: ["machine_room_2", "machine room 2", "machine_room2", "machineroom2", "mr2", "5-2"],
+    aliases: ["machine_room_2", "machine room 2", "machine_room2", "machineroom_2", "machineroom2", "mr2", "5-2"],
   },
 ];
 
@@ -225,21 +228,79 @@ export function resolveCanonicalSubmodule(
   if (!trimmed) return null;
   const lower = trimmed.toLowerCase();
   const normUnderscore = lower.replace(/[\s-]+/g, "_");
+  const normCompact = lower.replace(/[^a-z0-9]/g, "");
 
   for (const def of CANONICAL_SUBMODULES) {
     if (moduleId && def.module_id !== moduleId) continue;
     if (
       def.submodule_id.toLowerCase() === lower ||
       def.submodule_id.toLowerCase() === normUnderscore ||
+      def.submodule_id.toLowerCase().replace(/[^a-z0-9]/g, "") === normCompact ||
       def.display_name.toLowerCase() === lower ||
       def.aliases.some(
-        (a) => a === lower || a.replace(/[\s-]+/g, "_") === normUnderscore,
+        (a) =>
+          a === lower ||
+          a.replace(/[\s-]+/g, "_") === normUnderscore ||
+          a.replace(/[^a-z0-9]/g, "") === normCompact,
       )
     ) {
       return def;
     }
   }
   return null;
+}
+
+export function validateAndNormalizeCatalogSubmodule(
+  rawSubmodule?: string | null,
+  explicitModuleId?: number | null,
+  rawMainModule?: string | null,
+):
+  | {
+      ok: true;
+      canonical: CanonicalSubmoduleDef;
+    }
+  | {
+      ok: false;
+      error: string;
+    } {
+  const cleanSub = typeof rawSubmodule === "string" ? rawSubmodule.trim() : "";
+  if (!cleanSub) {
+    return { ok: false, error: "submodule_id (or sub_module_id) is required" };
+  }
+
+  const canonicalAnyMod = resolveCanonicalSubmodule(cleanSub);
+  if (!canonicalAnyMod) {
+    return {
+      ok: false,
+      error: `Unknown submodule "${cleanSub}". Allowed submodules: ${CANONICAL_SUBMODULES.map((c) => c.submodule_id).join(", ")}`,
+    };
+  }
+
+  if (
+    typeof explicitModuleId === "number" &&
+    explicitModuleId !== canonicalAnyMod.module_id
+  ) {
+    return {
+      ok: false,
+      error: `Conflicting module_id (${explicitModuleId}) for submodule "${cleanSub}" (belongs to module_id=${canonicalAnyMod.module_id} "${canonicalAnyMod.main_module}")`,
+    };
+  }
+
+  const cleanMain = typeof rawMainModule === "string" ? rawMainModule.trim() : "";
+  if (cleanMain) {
+    const resolvedByMain = resolveModuleFromCatalog(null, cleanMain);
+    const mainMatchesCanonical =
+      resolvedByMain?.id === canonicalAnyMod.module_id ||
+      cleanMain.toLowerCase() === canonicalAnyMod.main_module.toLowerCase();
+    if (!mainMatchesCanonical) {
+      return {
+        ok: false,
+        error: `Conflicting main_module/module_name "${cleanMain}" for submodule "${cleanSub}" (belongs to "${canonicalAnyMod.main_module}")`,
+      };
+    }
+  }
+
+  return { ok: true, canonical: canonicalAnyMod };
 }
 
 export function normalizeSubmoduleId(
