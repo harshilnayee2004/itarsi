@@ -1,11 +1,14 @@
 import {
   getDefaultSubmoduleForModule,
-  getModuleTotalObjects,
   getSubmoduleDisplayName,
   MAIN_MODULE_NAMES,
   MODULE_ID_TO_NAME,
   normalizeSubmoduleId,
 } from "@/lib/constants";
+import {
+  getVisitPercentage,
+  resolveSubmoduleTotal,
+} from "@/lib/submoduleTotals";
 import type {
   Attempt,
   ModuleObjectVisitSummary,
@@ -167,6 +170,11 @@ export interface DisplaySubmoduleActivityRow extends ModuleObjectVisitSummary {
   display_title: string;
   entry_count: number;
   total_duration_seconds: number | null;
+  catalog_total_objects: number | null;
+  catalog_synced: boolean;
+  is_expected_total: boolean;
+  exceeds_expected_total: boolean;
+  percentage: number | null;
 }
 
 export function formatTimeSpentLabel(durationSeconds?: number | null): string {
@@ -199,11 +207,32 @@ export function formatTimeSpentLabel(durationSeconds?: number | null): string {
 export function formatObjectsVisitedLabel(
   entry: Pick<ModuleObjectVisitSummary, "visited_count" | "total_objects">,
 ): string {
+  const visited = Math.max(0, Number(entry.visited_count) || 0);
   const totalDisplay =
-    typeof entry.total_objects === "number"
+    typeof entry.total_objects === "number" &&
+    Number.isFinite(entry.total_objects)
       ? entry.total_objects
-      : "Catalog not synced";
-  return `Objects visited: ${entry.visited_count} / ${totalDisplay}`;
+      : "Not available";
+  return `Objects visited: ${visited} / ${totalDisplay}`;
+}
+
+export function formatPdfVisitedSummary(
+  entry: Pick<ModuleObjectVisitSummary, "visited_count" | "total_objects"> & {
+    percentage?: number | null;
+  },
+): string {
+  const visited = Math.max(0, Number(entry.visited_count) || 0);
+  if (
+    typeof entry.total_objects !== "number" ||
+    !Number.isFinite(entry.total_objects)
+  ) {
+    return `Visited ${visited} (total not available)`;
+  }
+  const pct =
+    entry.percentage ?? getVisitPercentage(visited, entry.total_objects);
+  return pct !== null
+    ? `Visited ${visited} of ${entry.total_objects} (${pct}%)`
+    : `Visited ${visited} of ${entry.total_objects}`;
 }
 
 function buildRowKey(moduleId: number, submoduleId?: string | null): string {
@@ -268,7 +297,7 @@ export function getDisplayObjectVisits(
       entry.submodule_name ||
       (resolvedSub ? getSubmoduleDisplayName(resolvedSub) : null);
 
-    const visitedObjects: VisitedObjectItem[] =
+    const rawItems: VisitedObjectItem[] =
       entry.visited_objects && entry.visited_objects.length > 0
         ? entry.visited_objects
         : entry.visited_object_ids.map((id) => ({
@@ -279,10 +308,41 @@ export function getDisplayObjectVisits(
             visited_at: "",
           }));
 
+    const seenIds = new Set<string>();
+    const visitedObjects: VisitedObjectItem[] = [];
+    for (const item of rawItems) {
+      const cleanId = (item.object_id || "").trim();
+      if (!cleanId || seenIds.has(cleanId)) continue;
+      seenIds.add(cleanId);
+      visitedObjects.push(item);
+    }
+
+    const uniqueVisitedCount =
+      visitedObjects.length > 0
+        ? visitedObjects.length
+        : Math.max(0, Number(entry.visited_count) || 0);
+
+    const isCatalogSynced =
+      typeof entry.total_objects === "number" &&
+      Number.isFinite(entry.total_objects) &&
+      entry.total_objects > 0;
+
+    const totalResolution = resolveSubmoduleTotal(
+      resolvedSub,
+      entry.total_objects,
+      isCatalogSynced,
+    );
+    const resolvedTotal = totalResolution.total;
+    const exceedsTotal =
+      typeof resolvedTotal === "number" && uniqueVisitedCount > resolvedTotal;
+
     rows.push({
       ...entry,
       submodule_id: resolvedSub,
       submodule_name: subDisplay,
+      visited_count: uniqueVisitedCount,
+      total_objects: resolvedTotal,
+      visited_object_ids: visitedObjects.map((i) => i.object_id),
       visited_objects: visitedObjects,
       display_title: formatSubmoduleTitle(
         entry.module_id,
@@ -292,6 +352,11 @@ export function getDisplayObjectVisits(
       ),
       entry_count: matchedSession?.entry_count ?? 0,
       total_duration_seconds: matchedSession?.total_duration_seconds ?? null,
+      catalog_total_objects: entry.total_objects ?? null,
+      catalog_synced: isCatalogSynced,
+      is_expected_total: totalResolution.isExpected,
+      exceeds_expected_total: exceedsTotal,
+      percentage: getVisitPercentage(uniqueVisitedCount, resolvedTotal),
     });
   }
 
@@ -303,6 +368,7 @@ export function getDisplayObjectVisits(
     const subId = normalizeSubmoduleId(s.sub_module, modId) ?? s.sub_module;
     const subDisplay = getSubmoduleDisplayName(subId) || s.sub_module;
     const modName = (modId ? MODULE_ID_TO_NAME[modId] : null) || s.main_module;
+    const totalResolution = resolveSubmoduleTotal(subId, null, false);
 
     rows.push({
       module_id: modId,
@@ -310,12 +376,17 @@ export function getDisplayObjectVisits(
       submodule_id: subId,
       submodule_name: subDisplay,
       visited_count: 0,
-      total_objects: null,
+      total_objects: totalResolution.total,
       visited_object_ids: [],
       visited_objects: [],
       display_title: formatSubmoduleTitle(modId, modName, subId, subDisplay),
       entry_count: s.entry_count,
       total_duration_seconds: s.total_duration_seconds,
+      catalog_total_objects: null,
+      catalog_synced: false,
+      is_expected_total: totalResolution.isExpected,
+      exceeds_expected_total: false,
+      percentage: getVisitPercentage(0, totalResolution.total),
     });
   }
 
@@ -332,6 +403,7 @@ export function getDisplayObjectVisits(
     attempt.module_name ||
     MODULE_ID_TO_NAME[fallbackModId] ||
     `Module ${fallbackModId}`;
+  const fallbackTotalRes = resolveSubmoduleTotal(fallbackSub, null, false);
 
   return [
     {
@@ -340,7 +412,7 @@ export function getDisplayObjectVisits(
       submodule_id: fallbackSub,
       submodule_name: fallbackSubName,
       visited_count: 0,
-      total_objects: getModuleTotalObjects(fallbackModId),
+      total_objects: fallbackTotalRes.total,
       visited_object_ids: [],
       visited_objects: [],
       display_title: formatSubmoduleTitle(
@@ -351,6 +423,11 @@ export function getDisplayObjectVisits(
       ),
       entry_count: 0,
       total_duration_seconds: null,
+      catalog_total_objects: null,
+      catalog_synced: false,
+      is_expected_total: fallbackTotalRes.isExpected,
+      exceeds_expected_total: false,
+      percentage: getVisitPercentage(0, fallbackTotalRes.total),
     },
   ];
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { Boxes, Clock } from "lucide-react";
+import { useEffect } from "react";
 import {
   type DisplaySubmoduleActivityRow,
   formatObjectsVisitedLabel,
@@ -20,7 +21,9 @@ export {
   type DisplaySubmoduleActivityRow,
 };
 
-const CATALOG_NOT_SYNCED_TOOLTIP =
+const EXPECTED_TOTAL_TOOLTIP =
+  "Total from official spec; catalog not synced yet.";
+const UNSYNCED_CATALOG_TOOLTIP =
   "Names shown are auto-generated. Upload the Unity catalog in Equipment Catalog for official names.";
 
 export default function ObjectVisitsSummary({
@@ -31,15 +34,34 @@ export default function ObjectVisitsSummary({
   loadingTelemetry?: boolean;
 }) {
   const entries = getDisplayObjectVisits(attempt);
+  const hasUnsyncedCatalog = entries.some((e) => !e.catalog_synced);
+
+  useEffect(() => {
+    for (const entry of entries) {
+      if (entry.exceeds_expected_total) {
+        console.warn(
+          `[ObjectVisitsSummary] Visited object count (${entry.visited_count}) exceeds total (${entry.total_objects}) for ${entry.submodule_id || entry.module_name}`,
+        );
+      }
+    }
+  }, [entries]);
 
   return (
     <div className="p-3.5 rounded-xl bg-white/75 backdrop-blur-md border border-[#e2ece5]/80 shadow-xs space-y-2.5">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
           <Boxes size={14} className="text-[#2e7d5b]" />
           <span>Module Object Exploration & Time Tracking</span>
         </div>
         <div className="flex items-center gap-2">
+          {hasUnsyncedCatalog && (
+            <span
+              title={UNSYNCED_CATALOG_TOOLTIP}
+              className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-200 text-[10px] font-medium cursor-help"
+            >
+              Catalog not synced
+            </span>
+          )}
           {loadingTelemetry && (
             <span className="text-[10px] font-mono text-slate-400">
               Syncing...
@@ -53,18 +75,12 @@ export default function ObjectVisitsSummary({
 
       <div className="space-y-2">
         {entries.map((entry, idx) => {
-          const items =
-            entry.visited_objects && entry.visited_objects.length > 0
-              ? entry.visited_objects
-              : entry.visited_object_ids.map((id) => ({
-                  object_id: id,
-                  equipment_name: null,
-                  display_name: id,
-                  submodule_id: entry.submodule_id ?? null,
-                  visited_at: "",
-                }));
-
-          const isCatalogMissing = typeof entry.total_objects !== "number";
+          const items = entry.visited_objects;
+          const badgeTitle = entry.exceeds_expected_total
+            ? `Visited count (${entry.visited_count}) exceeds total (${entry.total_objects}). Sync the Unity catalog to verify equipment counts.`
+            : entry.is_expected_total
+              ? EXPECTED_TOTAL_TOOLTIP
+              : undefined;
 
           return (
             <div
@@ -77,14 +93,19 @@ export default function ObjectVisitsSummary({
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span
-                    title={
-                      isCatalogMissing ? CATALOG_NOT_SYNCED_TOOLTIP : undefined
-                    }
-                    className={`px-2 py-0.5 rounded bg-[#ecfdf5] text-[#246648] border border-[#a7f3d0] text-[11px] font-mono font-semibold ${
-                      isCatalogMissing ? "cursor-help" : ""
-                    }`}
+                    title={badgeTitle}
+                    className={`px-2 py-0.5 rounded border text-[11px] font-mono font-semibold ${
+                      entry.exceeds_expected_total
+                        ? "bg-amber-50 text-amber-800 border-amber-300"
+                        : "bg-[#ecfdf5] text-[#246648] border-[#a7f3d0]"
+                    } ${badgeTitle ? "cursor-help" : ""}`}
                   >
                     {formatObjectsVisitedLabel(entry)}
+                    {entry.is_expected_total && (
+                      <span className="ml-1 font-sans font-normal opacity-75 text-[10px]">
+                        (expected)
+                      </span>
+                    )}
                   </span>
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-mono font-medium">
                     <Clock size={11} className="text-slate-500" />
@@ -92,6 +113,30 @@ export default function ObjectVisitsSummary({
                   </span>
                 </div>
               </div>
+
+              {entry.percentage !== null && (
+                <div className="flex items-center gap-2">
+                  <div className="flex-1 h-1.5 rounded-full bg-slate-200/80 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        entry.exceeds_expected_total
+                          ? "bg-amber-500"
+                          : "bg-[#2e7d5b]"
+                      }`}
+                      style={{ width: `${entry.percentage}%` }}
+                    />
+                  </div>
+                  <span
+                    className={`text-[10px] font-mono font-semibold tabular-nums ${
+                      entry.exceeds_expected_total
+                        ? "text-amber-700"
+                        : "text-slate-500"
+                    }`}
+                  >
+                    {entry.percentage}%
+                  </span>
+                </div>
+              )}
 
               {items.length > 0 ? (
                 <div className="flex flex-wrap gap-1.5 pt-0.5">

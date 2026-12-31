@@ -313,10 +313,26 @@ export default function UserDashboardPage() {
                               key={`${entry.module_id}::${entry.submodule_id || idx}`}
                               className="text-[11px] font-mono text-slate-700"
                             >
-                              <div>
+                              <div
+                                title={
+                                  entry.is_expected_total
+                                    ? "Total from official spec; catalog not synced yet."
+                                    : undefined
+                                }
+                                className={
+                                  entry.exceeds_expected_total
+                                    ? "text-amber-700 font-semibold"
+                                    : ""
+                                }
+                              >
                                 {visitEntries.length > 1 || entry.submodule_id
                                   ? `${entry.display_title}: ${formatObjectsVisitedLabel(entry)}`
                                   : formatObjectsVisitedLabel(entry)}
+                                {entry.is_expected_total && (
+                                  <span className="ml-1 font-sans text-[10px] text-slate-400 font-normal">
+                                    (expected)
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[10px] text-slate-500">
                                 {formatTimeSpentLabel(entry.total_duration_seconds)}

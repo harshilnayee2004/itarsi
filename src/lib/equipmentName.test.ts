@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getEquipmentLabel } from "@/lib/equipmentName";
+import {
+  formatObjectsVisitedLabel,
+  getDisplayObjectVisits,
+  getEquipmentLabel,
+} from "@/lib/equipmentName";
 
 test("getEquipmentLabel returns catalog name verbatim when provided", () => {
   assert.deepEqual(
@@ -209,5 +213,152 @@ test("generateAttemptPdfDoc omits fallback footnote when all visited items have 
       "Some names are auto-generated from object IDs; catalog not yet synced.",
     ),
     "PDF should omit fallback footnote when catalog names exist for all items",
+  );
+});
+
+test("generateAttemptPdfDoc includes 'Visited 8 of 20 (40%)' for Attempt #15 without synced catalog", async () => {
+  const { generateAttemptPdfDoc } = await import("@/lib/pdfGenerator");
+  const attempt15 = {
+    id: 15,
+    user_id: 7,
+    user_email: "dhiren@itarsi.com",
+    module_id: 2,
+    module_name: "Exterior Module",
+    score: 85,
+    result: "PASS",
+    assessment_result: "PASS",
+    attempt_status: "Ended",
+    started_at: "2026-12-31T08:30:00.000Z",
+    steps: [],
+    mistakes: [],
+    object_visits: [
+      {
+        module_id: 2,
+        module_name: "Exterior Module",
+        submodule_id: "Exterior_Front",
+        submodule_name: "Exterior Front",
+        visited_count: 8,
+        total_objects: null,
+        visited_object_ids: [
+          "WAP7_EXT_FRONT_CBC",
+          "WAP7_EXT_FRONT_COUPLER_LIFTING_LEVER",
+          "WAP7_EXT_FRONT_BUFFER",
+          "WAP7_EXT_FRONT_HEADLIGHT",
+          "WAP7_EXT_FRONT_EAGLE_GUARD",
+          "WAP7_EXT_FRONT_LOOK_OUT_GLASS",
+          "WAP7_EXT_FRONT_WIPER",
+          "WAP7_EXT_FRONT_IV_ELECTRICAL_COUPLER",
+        ],
+        visited_objects: [],
+      },
+    ],
+  };
+
+  const doc = generateAttemptPdfDoc(attempt15);
+  const rawPdf = doc.output("arraybuffer");
+  const pdfText = new TextDecoder("latin1")
+    .decode(rawPdf)
+    .replace(/\\\(/g, "(")
+    .replace(/\\\)/g, ")");
+
+  assert.ok(
+    pdfText.includes("Visited 8 of 20 (40%)"),
+    "PDF should show Visited 8 of 20 (40%)",
+  );
+});
+
+test("getDisplayObjectVisits applies spec totals, deduplication, Not available fallback, and exceeds flag", () => {
+  const mr2Attempt = {
+    id: 14,
+    user_id: 7,
+    user_email: "dhiren@itarsi.com",
+    module_id: 5,
+    module_name: "Machine Room",
+    score: 90,
+    result: "PASS",
+    assessment_result: "PASS",
+    attempt_status: "Ended" as const,
+    started_at: "2026-12-31T08:00:00.000Z",
+    steps: [],
+    mistakes: [],
+    object_visits: [
+      {
+        module_id: 5,
+        module_name: "Machine Room",
+        submodule_id: "MachineRoom_2",
+        visited_count: 11,
+        total_objects: null,
+        visited_object_ids: [
+          "WAP7_MR2_ITEM_1",
+          "WAP7_MR2_ITEM_1", // duplicate
+          "WAP7_MR2_ITEM_2",
+          "WAP7_MR2_ITEM_3",
+          "WAP7_MR2_ITEM_4",
+          "WAP7_MR2_ITEM_5",
+          "WAP7_MR2_ITEM_6",
+          "WAP7_MR2_ITEM_7",
+          "WAP7_MR2_ITEM_8",
+          "WAP7_MR2_ITEM_9",
+        ],
+        visited_objects: [],
+      },
+    ],
+  };
+
+  const [mr2Row] = getDisplayObjectVisits(mr2Attempt);
+  assert.equal(mr2Row.visited_count, 9);
+  assert.equal(mr2Row.total_objects, 22);
+  assert.equal(mr2Row.percentage, 41);
+  assert.equal(mr2Row.is_expected_total, true);
+  assert.equal(mr2Row.catalog_synced, false);
+  assert.equal(mr2Row.exceeds_expected_total, false);
+  assert.equal(formatObjectsVisitedLabel(mr2Row), "Objects visited: 9 / 22");
+
+  // Unknown submodule shows "Not available"
+  const unknownSubAttempt = {
+    ...mr2Attempt,
+    object_visits: [
+      {
+        module_id: 99,
+        module_name: "Custom",
+        submodule_id: "Custom_Unknown_Sub",
+        visited_count: 2,
+        total_objects: null,
+        visited_object_ids: ["OBJ_1", "OBJ_2"],
+        visited_objects: [],
+      },
+    ],
+  };
+  const [unknownRow] = getDisplayObjectVisits(unknownSubAttempt);
+  assert.equal(unknownRow.total_objects, null);
+  assert.equal(
+    formatObjectsVisitedLabel(unknownRow),
+    "Objects visited: 2 / Not available",
+  );
+
+  // X > Y sets exceeds_expected_total and keeps X visible while clamping % to 100
+  const overflowIds = Array.from({ length: 24 }, (_, i) => `WAP7_MR2_X_${i}`);
+  const overflowAttempt = {
+    ...mr2Attempt,
+    object_visits: [
+      {
+        module_id: 5,
+        module_name: "Machine Room",
+        submodule_id: "Machine_Room_2",
+        visited_count: 24,
+        total_objects: null,
+        visited_object_ids: overflowIds,
+        visited_objects: [],
+      },
+    ],
+  };
+  const [overflowRow] = getDisplayObjectVisits(overflowAttempt);
+  assert.equal(overflowRow.visited_count, 24);
+  assert.equal(overflowRow.total_objects, 22);
+  assert.equal(overflowRow.exceeds_expected_total, true);
+  assert.equal(overflowRow.percentage, 100);
+  assert.equal(
+    formatObjectsVisitedLabel(overflowRow),
+    "Objects visited: 24 / 22",
   );
 });

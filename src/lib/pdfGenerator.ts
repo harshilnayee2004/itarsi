@@ -1,7 +1,7 @@
 import { jsPDF } from "jspdf";
 import { Attempt, Mistake, SPADScoresBreakdown, RearCollisionScoresBreakdown, SignalRecord, DerailmentScoresBreakdown, LCGateScoresBreakdown, ModifiedSemiAutoScoresBreakdown } from "@/types";
 import {
-  formatObjectsVisitedLabel,
+  formatPdfVisitedSummary,
   formatTimeSpentLabel,
   getDisplayObjectVisits,
   resolveVisitedObjectLabel,
@@ -556,26 +556,54 @@ function renderObjectVisitsPdf(
   };
 
   for (const entry of entries) {
-    y = ensurePdfSpace(doc, y, 20, pageHeight);
+    y = ensurePdfSpace(doc, y, 22, pageHeight);
+
+    const hasProgress = entry.percentage !== null;
+    const headerHeight = hasProgress ? 10.5 : 7;
 
     // Submodule header bar
     doc.setFillColor(241, 245, 249);
-    doc.roundedRect(15, y, pageWidth - 30, 7, 1, 1, "F");
+    doc.roundedRect(15, y, pageWidth - 30, headerHeight, 1, 1, "F");
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8.2);
     doc.setTextColor(15, 23, 42);
     doc.text(entry.display_title, 18, y + 4.8);
 
+    const visitedSummary = `${formatPdfVisitedSummary(entry)}${
+      entry.is_expected_total ? " (expected)" : ""
+    }`;
     doc.setFont("helvetica", "bold");
     doc.setFontSize(7.3);
-    doc.setTextColor(36, 102, 72);
+    if (entry.exceeds_expected_total) {
+      doc.setTextColor(180, 83, 9);
+    } else {
+      doc.setTextColor(36, 102, 72);
+    }
     doc.text(
-      `${formatObjectsVisitedLabel(entry)}   |   ${formatTimeSpentLabel(entry.total_duration_seconds)}`,
+      `${visitedSummary}   |   ${formatTimeSpentLabel(entry.total_duration_seconds)}`,
       pageWidth - 18,
       y + 4.8,
       { align: "right" },
     );
-    y += 8;
+
+    if (hasProgress && entry.percentage !== null) {
+      const barX = 18;
+      const barY = y + 7.2;
+      const barW = pageWidth - 36;
+      const fillW = Math.max(0, Math.min(barW, (barW * entry.percentage) / 100));
+      doc.setFillColor(226, 232, 240);
+      doc.roundedRect(barX, barY, barW, 1.6, 0.8, 0.8, "F");
+      if (fillW > 0) {
+        if (entry.exceeds_expected_total) {
+          doc.setFillColor(217, 119, 6);
+        } else {
+          doc.setFillColor(46, 125, 91);
+        }
+        doc.roundedRect(barX, barY, fillW, 1.6, 0.8, 0.8, "F");
+      }
+    }
+
+    y += headerHeight + 1;
 
     const items =
       entry.visited_objects && entry.visited_objects.length > 0
