@@ -21,7 +21,6 @@ export {
   type DisplaySubmoduleActivityRow,
 };
 
-const EXPECTED_TOTAL_TOOLTIP = "Expected submodule object count.";
 const LARGE_CHIP_LIST_THRESHOLD = 30;
 
 function SubmoduleChipsArea({ items }: { items: VisitedObjectItem[] }) {
@@ -144,10 +143,8 @@ export default function ObjectVisitsSummary({
         {entries.map((entry, idx) => {
           const items = entry.visited_objects;
           const badgeTitle = entry.exceeds_expected_total
-            ? `Visited count (${entry.visited_count}) exceeds expected total (${entry.total_objects}).`
-            : entry.is_expected_total
-              ? EXPECTED_TOTAL_TOOLTIP
-              : undefined;
+            ? `Visited count (${entry.visited_count}) exceeds total (${entry.total_objects}).`
+            : undefined;
 
           return (
             <div
@@ -168,11 +165,6 @@ export default function ObjectVisitsSummary({
                     } ${badgeTitle ? "cursor-help" : ""}`}
                   >
                     {formatObjectsVisitedLabel(entry)}
-                    {entry.is_expected_total && (
-                      <span className="ml-1 font-sans font-normal opacity-75 text-[10px]">
-                        (expected)
-                      </span>
-                    )}
                   </span>
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-mono font-medium">
                     <Clock size={11} className="text-slate-500" />

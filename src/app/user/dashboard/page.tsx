@@ -411,8 +411,8 @@ export default function UserDashboardPage() {
                             >
                               <div
                                 title={
-                                  entry.is_expected_total
-                                    ? "Expected submodule object count."
+                                  entry.exceeds_expected_total
+                                    ? `Visited count (${entry.visited_count}) exceeds total (${entry.total_objects}).`
                                     : undefined
                                 }
                                 className={
@@ -424,11 +424,6 @@ export default function UserDashboardPage() {
                                 {visitEntries.length > 1 || entry.submodule_id
                                   ? `${entry.display_title}: ${formatObjectsVisitedLabel(entry)}`
                                   : formatObjectsVisitedLabel(entry)}
-                                {entry.is_expected_total && (
-                                  <span className="ml-1 font-sans text-[10px] text-slate-400 font-normal">
-                                    (expected)
-                                  </span>
-                                )}
                               </div>
                               <div className="text-[10px] text-slate-500">
                                 {formatTimeSpentLabel(entry.total_duration_seconds)}

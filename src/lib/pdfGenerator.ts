@@ -567,9 +567,7 @@ function renderObjectVisitsPdf(
     doc.setTextColor(15, 23, 42);
     doc.text(entry.display_title, 18, y + 4.8);
 
-    const visitedSummary = `${formatPdfVisitedSummary(entry)}${
-      entry.is_expected_total ? " (expected)" : ""
-    }`;
+    const visitedSummary = formatPdfVisitedSummary(entry);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(7.3);
     if (entry.exceeds_expected_total) {
