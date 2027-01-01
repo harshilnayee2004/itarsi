@@ -12,6 +12,9 @@ import {
   CreateQuestionInput,
   QuestionnaireResult,
   CreateQuestionnaireResultInput,
+  PaginatedResult,
+  UsersListStats,
+  DashboardSummaryStats,
 } from "@/types";
 
 export type DatabaseDialect = "postgres" | "sqlite";
@@ -77,12 +80,29 @@ export interface DatabaseAdapter {
   readonly dialect: DatabaseDialect;
   init(): Promise<void>;
   getAllUsers(): Promise<User[]>;
+  getUsersPaginated(options?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+  }): Promise<PaginatedResult<User> & { stats: UsersListStats }>;
   getUserById(id: number): Promise<User | null>;
   getUserByEmail(email: string): Promise<User | null>;
   createUser(userData: Omit<User, "id" | "last_login">): Promise<User>;
   updateUser(id: number, updates: Partial<User>): Promise<User | null>;
   deleteUser(id: number): Promise<boolean>;
   getAllAttempts(): Promise<Attempt[]>;
+  getAttemptsPaginated(options?: {
+    page?: number;
+    limit?: number;
+    userId?: number;
+    moduleId?: number;
+    slim?: boolean;
+    includeTelemetry?: boolean;
+  }): Promise<PaginatedResult<Attempt>>;
+  getDashboardStats(options?: {
+    userId?: number;
+    tzOffsetMinutes?: number;
+  }): Promise<DashboardSummaryStats>;
   getAttemptById(id: number): Promise<Attempt | null>;
   getLatestRunningAttempt(
     userId: number,

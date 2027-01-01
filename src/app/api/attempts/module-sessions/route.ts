@@ -15,6 +15,8 @@ import {
 } from "@/lib/db";
 import { toUtcIsoString } from "@/lib/db/utils";
 
+export const dynamic = "force-dynamic";
+
 export async function POST(request: Request) {
   const ROUTE = "POST /api/attempts/module-sessions";
   try {

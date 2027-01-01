@@ -1,18 +1,20 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import AdminLayout from "@/components/layout/AdminLayout";
 import UserModal from "@/components/modals/UserModal";
 import DeleteModal from "@/components/modals/DeleteModal";
 import { useAppStore } from "@/lib/store";
 import { MODULE_CATALOG } from "@/lib/constants";
-import { User } from "@/types";
+import { PaginationMeta, User } from "@/types";
 import {
   UserPlus,
   Edit2,
   Trash2,
   ChevronLeft,
   ChevronRight,
+  AlertTriangle,
+  RefreshCw,
 } from "lucide-react";
 
 const getPaginationPages = (current: number, total: number) => {
@@ -41,20 +43,73 @@ function formatLastLogin(dateStr: string | null | undefined): string {
 }
 
 export default function AdminUsersPage() {
-  const { users, addUser, updateUser, deleteUser } = useAppStore();
+  const { addUser, updateUser, deleteUser, loading: authLoading } = useAppStore();
+  const [users, setUsers] = useState<User[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [userToDelete, setUserToDelete] = useState<User | null>(null);
 
-  // Pagination
-  const pageSize = 10;
+  // Server-side Pagination (20 per page)
+  const pageSize = 20;
   const [currentPage, setCurrentPage] = useState(1);
-  const totalPages = Math.ceil(users.length / pageSize) || 1;
-  const paginatedUsers = users.slice(
-    (currentPage - 1) * pageSize,
-    currentPage * pageSize,
+  const [pagination, setPagination] = useState<PaginationMeta>({
+    page: 1,
+    limit: pageSize,
+    total: 0,
+    total_pages: 1,
+  });
+
+  const loadUsers = useCallback(
+    async (page: number) => {
+      setLoading(true);
+      setFetchError(null);
+      try {
+        const res = await fetch(`/api/users?page=${page}&limit=${pageSize}`, {
+          credentials: "include",
+          cache: "no-store",
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          throw new Error(
+            data?.error || `Failed to load users (HTTP ${res.status})`,
+          );
+        }
+        const items = Array.isArray(data?.items)
+          ? data.items
+          : Array.isArray(data)
+            ? data
+            : [];
+        setUsers(items);
+        if (data?.pagination) {
+          setPagination(data.pagination);
+        } else {
+          setPagination({
+            page,
+            limit: pageSize,
+            total: items.length,
+            total_pages: Math.max(1, Math.ceil(items.length / pageSize)),
+          });
+        }
+      } catch (err: any) {
+        setFetchError(err?.message || "Failed to load user accounts.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [pageSize],
   );
+
+  useEffect(() => {
+    if (authLoading) return;
+    loadUsers(currentPage);
+  }, [authLoading, currentPage, loadUsers]);
+
+  const totalPages = Math.max(1, pagination.total_pages);
+  const totalCount = pagination.total;
+  const paginatedUsers = users;
 
   const handleOpenAdd = () => {
     setSelectedUser(null);
@@ -74,17 +129,28 @@ export default function AdminUsersPage() {
   const handleSaveUser = async (userData: Partial<User>) => {
     if (selectedUser) {
       const res = await updateUser(selectedUser.id, userData);
+      if (res.success) await loadUsers(currentPage);
       return res;
     } else {
       const res = await addUser(userData as Omit<User, "id" | "last_login">);
+      if (res.success) await loadUsers(currentPage);
       return res;
     }
   };
 
   const handleConfirmDelete = async () => {
     if (userToDelete) {
-      await deleteUser(userToDelete.id);
+      const ok = await deleteUser(userToDelete.id);
       setUserToDelete(null);
+      if (ok) {
+        const nextPage =
+          users.length === 1 && currentPage > 1 ? currentPage - 1 : currentPage;
+        if (nextPage !== currentPage) {
+          setCurrentPage(nextPage);
+        } else {
+          await loadUsers(nextPage);
+        }
+      }
     }
   };
 
@@ -111,15 +177,37 @@ export default function AdminUsersPage() {
           </button>
         </div>
 
+        {/* Error Banner */}
+        {fetchError && (
+          <div className="p-3.5 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-700 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <AlertTriangle size={16} className="shrink-0 text-rose-600" />
+              <span className="font-medium">{fetchError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => loadUsers(currentPage)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-rose-100 border border-rose-200 text-rose-700 font-semibold transition-colors shrink-0"
+            >
+              <RefreshCw size={12} />
+              <span>Retry</span>
+            </button>
+          </div>
+        )}
+
         {/* Table Card */}
         <div className="glass-card overflow-hidden">
           <div className="px-5 py-3 border-b border-[#e2ece5] bg-[#f8faf9] flex items-center justify-between">
             <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
               All Users
             </h3>
-            <span className="text-xs text-slate-500 font-mono">
-              {users.length} total
-            </span>
+            {loading ? (
+              <span className="inline-block h-4 w-16 bg-slate-200 rounded animate-pulse" />
+            ) : (
+              <span className="text-xs text-slate-500 font-mono">
+                {totalCount} total
+              </span>
+            )}
           </div>
 
           <div className="overflow-x-auto">
@@ -136,7 +224,33 @@ export default function AdminUsersPage() {
                 </tr>
               </thead>
               <tbody>
-                {paginatedUsers.length === 0 ? (
+                {loading ? (
+                  Array.from({ length: 5 }).map((_, idx) => (
+                    <tr key={`u-skel-${idx}`} className="animate-pulse">
+                      <td><div className="h-3.5 w-8 bg-slate-200 rounded" /></td>
+                      <td><div className="h-3.5 w-40 bg-slate-200 rounded" /></td>
+                      <td><div className="h-5 w-14 bg-slate-100 rounded" /></td>
+                      <td><div className="h-5 w-28 bg-slate-100 rounded" /></td>
+                      <td><div className="h-3.5 w-14 bg-slate-100 rounded" /></td>
+                      <td><div className="h-3.5 w-28 bg-slate-100 rounded" /></td>
+                      <td className="text-right">
+                        <div className="inline-flex gap-1.5">
+                          <div className="h-7 w-7 bg-slate-100 rounded-lg" />
+                          <div className="h-7 w-7 bg-slate-100 rounded-lg" />
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                ) : fetchError ? (
+                  <tr>
+                    <td
+                      colSpan={7}
+                      className="text-center py-8 text-xs text-rose-600"
+                    >
+                      Unable to load users. Click Retry above to try again.
+                    </td>
+                  </tr>
+                ) : paginatedUsers.length === 0 ? (
                   <tr>
                     <td
                       colSpan={7}
@@ -247,9 +361,9 @@ export default function AdminUsersPage() {
           {/* Footer & Pagination */}
           <div className="px-5 py-3 border-t border-[#e2ece5] bg-[#f8faf9] flex items-center justify-between text-xs text-slate-500">
             <div>
-              Showing{" "}
-              {users.length === 0 ? 0 : (currentPage - 1) * pageSize + 1} to{" "}
-              {Math.min(currentPage * pageSize, users.length)} of {users.length}
+              {loading
+                ? "Loading users..."
+                : `Showing ${totalCount === 0 ? 0 : (currentPage - 1) * pageSize + 1} to ${Math.min(currentPage * pageSize, totalCount)} of ${totalCount}`}
             </div>
 
             {totalPages > 1 && (

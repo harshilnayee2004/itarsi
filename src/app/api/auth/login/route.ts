@@ -76,9 +76,13 @@ export async function POST(request: Request) {
       user: safeUser,
     });
 
+    const isHttps =
+      request.url.startsWith("https://") ||
+      request.headers.get("x-forwarded-proto") === "https";
+
     response.cookies.set("auth_session", sessionValue, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
+      secure: isHttps,
       sameSite: "lax",
       maxAge,
       path: "/",
@@ -86,7 +90,7 @@ export async function POST(request: Request) {
 
     response.cookies.set("user_role", safeUser.role, {
       httpOnly: false,
-      secure: process.env.NODE_ENV === "production",
+      secure: isHttps,
       sameSite: "lax",
       maxAge,
       path: "/",

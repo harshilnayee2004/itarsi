@@ -2,17 +2,99 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import {
   getAllAttempts,
+  getAttemptsPaginated,
+  getDashboardStats,
   getUserById,
   getUserByEmail,
   dropAllAttempts,
   verifyPassword,
 } from "@/lib/db";
+import { parsePositiveIntId } from "@/lib/attemptLifecycle";
 import { handleAttemptSubmission } from "@/lib/attemptLifecycle";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
+    const { searchParams } = new URL(request.url);
+    const pageParam = searchParams.get("page");
+    const limitParam = searchParams.get("limit");
+    const userIdParam = searchParams.get("user_id");
+    const moduleIdParam = searchParams.get("module_id");
+    const slim = searchParams.get("slim") === "1" || searchParams.get("slim") === "true";
+    const includeStats =
+      searchParams.get("include_stats") === "1" ||
+      searchParams.get("include_stats") === "true";
+    const tzParam = searchParams.get("tz_offset");
+    const includeTelemetryParam = searchParams.get("include_telemetry");
+
+    let userId: number | undefined;
+    if (userIdParam !== null && userIdParam.trim() !== "") {
+      const parsed = parsePositiveIntId(userIdParam);
+      if (!parsed) {
+        return NextResponse.json(
+          { error: "user_id must be a positive integer" },
+          { status: 400 },
+        );
+      }
+      userId = parsed;
+    }
+
+    let moduleId: number | undefined;
+    if (moduleIdParam !== null && moduleIdParam.trim() !== "") {
+      const parsed = parsePositiveIntId(moduleIdParam);
+      if (!parsed) {
+        return NextResponse.json(
+          { error: "module_id must be a positive integer" },
+          { status: 400 },
+        );
+      }
+      moduleId = parsed;
+    }
+
+    const isPaginatedRequest =
+      pageParam !== null ||
+      limitParam !== null ||
+      userId !== undefined ||
+      moduleId !== undefined ||
+      slim ||
+      includeStats;
+
+    if (isPaginatedRequest) {
+      const page = pageParam ? Math.max(1, Number(pageParam) || 1) : 1;
+      const limit = limitParam
+        ? Math.min(200, Math.max(1, Number(limitParam) || 20))
+        : 20;
+      const includeTelemetry =
+        includeTelemetryParam !== null
+          ? includeTelemetryParam === "true" || includeTelemetryParam === "1"
+          : !slim;
+      const tzOffsetMinutes =
+        tzParam !== null && tzParam.trim() !== "" && !Number.isNaN(Number(tzParam))
+          ? Number(tzParam)
+          : 0;
+
+      const [result, stats] = await Promise.all([
+        getAttemptsPaginated({
+          page,
+          limit,
+          userId,
+          moduleId,
+          slim,
+          includeTelemetry,
+        }),
+        includeStats
+          ? getDashboardStats({ userId, tzOffsetMinutes })
+          : Promise.resolve(undefined),
+      ]);
+
+      return NextResponse.json({
+        items: result.items,
+        pagination: result.pagination,
+        ...(stats ? { stats } : {}),
+      });
+    }
+
     const attempts = await getAllAttempts();
     return NextResponse.json(attempts);
   } catch (error: any) {

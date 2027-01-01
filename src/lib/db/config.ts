@@ -29,6 +29,8 @@ function resolveDefaultSqlitePath(): string {
 
 export function getDatabaseConfig(): DatabaseConfig {
   const rawUrl = (
+    process.env.DATABASE_POOL_URL ||
+    process.env.POSTGRES_PRISMA_URL ||
     process.env.DATABASE_URL ||
     process.env.DB_URL ||
     process.env.POSTGRES_URL ||

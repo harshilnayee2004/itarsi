@@ -4,15 +4,21 @@ import { getUserById } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
+    const { searchParams } = new URL(request.url);
+    const optional =
+      searchParams.get("optional") === "1" ||
+      searchParams.get("optional") === "true";
+    const unauthStatus = optional ? 200 : 401;
+
     const cookieStore = await cookies();
     const sessionCookie = cookieStore.get("auth_session")?.value;
 
     if (!sessionCookie) {
       return NextResponse.json(
         { authenticated: false, user: null },
-        { status: 401 },
+        { status: unauthStatus },
       );
     }
 
@@ -23,14 +29,14 @@ export async function GET() {
     } catch {
       return NextResponse.json(
         { authenticated: false, user: null },
-        { status: 401 },
+        { status: unauthStatus },
       );
     }
 
     if (!sessionData?.id) {
       return NextResponse.json(
         { authenticated: false, user: null },
-        { status: 401 },
+        { status: unauthStatus },
       );
     }
 
@@ -38,7 +44,7 @@ export async function GET() {
     if (!user || !user.status) {
       return NextResponse.json(
         { authenticated: false, user: null },
-        { status: 401 },
+        { status: unauthStatus },
       );
     }
 

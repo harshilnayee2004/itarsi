@@ -1,29 +1,71 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import AdminLayout from "@/components/layout/AdminLayout";
 import AttemptsChart from "@/components/dashboard/AttemptsChart";
 import AttemptDetailsModal from "@/components/modals/AttemptDetailsModal";
 import { useAppStore } from "@/lib/store";
-import { Attempt } from "@/types";
-import { Users, Timer, ArrowUpRight, Activity } from "lucide-react";
+import { Attempt, DashboardSummaryStats } from "@/types";
+import {
+  Users,
+  Timer,
+  ArrowUpRight,
+  AlertTriangle,
+  RefreshCw,
+} from "lucide-react";
 
 export default function AdminDashboardPage() {
-  const { getDashboardCounts, get7DaysAttemptStats } = useAppStore();
-  const [mounted, setMounted] = useState(false);
+  const { loading: authLoading } = useAppStore();
+  const [stats, setStats] = useState<DashboardSummaryStats | null>(null);
+  const [recentAttempts, setRecentAttempts] = useState<Attempt[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [selectedAttempt, setSelectedAttempt] = useState<Attempt | null>(null);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
 
-  useEffect(() => {
-    setMounted(true);
+  const loadDashboard = useCallback(async () => {
+    setLoading(true);
+    setFetchError(null);
+    try {
+      const tzOffset = new Date().getTimezoneOffset();
+      const res = await fetch(
+        `/api/dashboard?tz_offset=${tzOffset}&recent_limit=5`,
+        {
+          credentials: "include",
+          cache: "no-store",
+        },
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(
+          data?.error || `Failed to load dashboard (HTTP ${res.status})`,
+        );
+      }
+      setStats(data?.stats || null);
+      setRecentAttempts(
+        Array.isArray(data?.recent_attempts) ? data.recent_attempts : [],
+      );
+    } catch (err: any) {
+      setFetchError(err?.message || "Failed to load admin dashboard.");
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  if (!mounted) {
+  useEffect(() => {
+    if (authLoading) return;
+    loadDashboard();
+  }, [authLoading, loadDashboard]);
+
+  if (authLoading || loading) {
     return (
       <AdminLayout>
         <div className="animate-pulse space-y-5">
-          <div className="h-6 w-36 bg-slate-200 rounded" />
+          <div className="space-y-1.5">
+            <div className="h-6 w-36 bg-slate-200 rounded" />
+            <div className="h-3.5 w-80 bg-slate-100 rounded" />
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="h-28 bg-slate-100 rounded-xl" />
             <div className="h-28 bg-slate-100 rounded-xl" />
@@ -37,8 +79,21 @@ export default function AdminDashboardPage() {
     );
   }
 
-  const counts = getDashboardCounts();
-  const attemptStats = get7DaysAttemptStats();
+  const dailyCounts = (stats?.labels || []).map((_, dayIdx) =>
+    (stats?.module_stats || []).reduce(
+      (sum, mod) => sum + (mod.daily_attempt_counts[dayIdx] || 0),
+      0,
+    ),
+  );
+  const counts = {
+    users: stats?.total_users ?? 0,
+    attempts: stats?.total_attempts ?? 0,
+  };
+  const attemptStats = {
+    labels: stats?.labels ?? [],
+    counts: dailyCounts,
+    recent_attempts: recentAttempts,
+  };
 
   const handleViewAttempt = (attempt: Attempt) => {
     setSelectedAttempt(attempt);
@@ -108,6 +163,24 @@ export default function AdminDashboardPage() {
           </p>
         </div>
 
+        {/* Error Banner */}
+        {fetchError && (
+          <div className="p-3.5 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-700 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <AlertTriangle size={16} className="shrink-0 text-rose-600" />
+              <span className="font-medium">{fetchError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={loadDashboard}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-rose-100 border border-rose-200 text-rose-700 font-semibold transition-colors shrink-0"
+            >
+              <RefreshCw size={12} />
+              <span>Retry</span>
+            </button>
+          </div>
+        )}
+
         {/* Top 2 Stat Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Registered Users Card */}
@@ -120,7 +193,7 @@ export default function AdminDashboardPage() {
                 Registered Users
               </span>
               <div className="text-3xl font-bold text-slate-900 font-mono mt-1 group-hover:text-[#2e7d5b] transition-colors">
-                {counts.users}
+                {fetchError ? "—" : counts.users}
               </div>
               <span className="text-xs text-slate-500 mt-2 flex items-center gap-1">
                 <span>View user accounts</span>
@@ -142,7 +215,7 @@ export default function AdminDashboardPage() {
                 Total Attempts
               </span>
               <div className="text-3xl font-bold text-slate-900 font-mono mt-1 group-hover:text-[#2e7d5b] transition-colors">
-                {counts.attempts}
+                {fetchError ? "—" : counts.attempts}
               </div>
               <span className="text-xs text-slate-500 mt-2 flex items-center gap-1">
                 <span>View attempt records</span>
@@ -197,7 +270,11 @@ export default function AdminDashboardPage() {
             </p>
 
             <div className="space-y-2.5 flex-1 overflow-y-auto">
-              {attemptStats.recent_attempts.length === 0 ? (
+              {fetchError ? (
+                <div className="text-center py-6 text-xs text-rose-600">
+                  Unable to load recent attempts.
+                </div>
+              ) : attemptStats.recent_attempts.length === 0 ? (
                 <div className="text-center py-6 text-xs text-slate-400">
                   No attempts recorded.
                 </div>

@@ -21,7 +21,9 @@ interface UserLayoutProps {
 export default function UserLayout({ children }: UserLayoutProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { currentUser, logout, switchUser } = useAppStore();
+  const { currentUser, sessionUser, loading: authLoading, logout, switchUser } =
+    useAppStore();
+  const canSwitchToAdmin = (sessionUser?.role || currentUser?.role) === "admin";
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
 
@@ -105,12 +107,21 @@ export default function UserLayout({ children }: UserLayoutProps) {
           {/* User Info & Logout */}
           <div className="pt-3 border-t border-[#e2ece5]/70 space-y-2">
             <div className="px-2.5 py-2 rounded-lg bg-white/80 backdrop-blur-md border border-[#e2ece5]/80">
-              <p className="text-xs font-medium text-slate-800 truncate">
-                {currentUser?.email || "user"}
-              </p>
-              <p className="text-[10px] text-[#2e7d5b] font-mono font-medium">
-                Crew Member
-              </p>
+              {authLoading && !currentUser ? (
+                <div className="space-y-1.5 py-0.5 animate-pulse">
+                  <div className="h-3 w-28 bg-slate-200 rounded" />
+                  <div className="h-2.5 w-16 bg-slate-100 rounded" />
+                </div>
+              ) : (
+                <>
+                  <p className="text-xs font-medium text-slate-800 truncate">
+                    {currentUser?.email || "user"}
+                  </p>
+                  <p className="text-[10px] text-[#2e7d5b] font-mono font-medium">
+                    Crew Member
+                  </p>
+                </>
+              )}
             </div>
 
             <button
@@ -170,17 +181,19 @@ export default function UserLayout({ children }: UserLayoutProps) {
                         CREW
                       </span>
                     </div>
-                    <button
-                      onClick={() => {
-                        switchUser("admin");
-                        setProfileMenuOpen(false);
-                        router.push("/admin/dashboard");
-                      }}
-                      className="w-full text-left px-2.5 py-1.5 rounded text-slate-700 hover:text-slate-900 hover:bg-[#f0f9f4] transition-colors flex items-center gap-2 mt-1"
-                    >
-                      <UserIcon size={13} />
-                      <span>Switch to Admin View</span>
-                    </button>
+                    {canSwitchToAdmin && (
+                      <button
+                        onClick={() => {
+                          switchUser("admin");
+                          setProfileMenuOpen(false);
+                          router.push("/admin/dashboard");
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded text-slate-700 hover:text-slate-900 hover:bg-[#f0f9f4] transition-colors flex items-center gap-2 mt-1"
+                      >
+                        <UserIcon size={13} />
+                        <span>Switch to Admin View</span>
+                      </button>
+                    )}
                     <button
                       onClick={handleLogout}
                       className="w-full text-left px-2.5 py-1.5 rounded text-red-600 hover:bg-red-50 transition-colors flex items-center gap-2 mt-1"

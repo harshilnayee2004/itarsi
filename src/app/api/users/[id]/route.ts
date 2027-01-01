@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getUserById, updateUser, deleteUser } from "@/lib/db";
+import { sanitizeUser } from "@/lib/db/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,7 @@ export async function GET(request: Request, context: RouteContext) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    return NextResponse.json(user);
+    return NextResponse.json(sanitizeUser(user));
   } catch (error: any) {
     console.error("Error getting user:", error);
     return NextResponse.json(
@@ -48,7 +49,7 @@ export async function PUT(request: Request, context: RouteContext) {
       );
     }
 
-    return NextResponse.json(updated);
+    return NextResponse.json(sanitizeUser(updated));
   } catch (error: any) {
     console.error("Error updating user:", error);
     return NextResponse.json(

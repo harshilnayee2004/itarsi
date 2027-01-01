@@ -1,14 +1,23 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import AdminLayout from "@/components/layout/AdminLayout";
 import AttemptDetailsModal from "@/components/modals/AttemptDetailsModal";
 import DeleteModal from "@/components/modals/DeleteModal";
 import DropAllAttemptsModal from "@/components/modals/DropAllAttemptsModal";
 import { useAppStore } from "@/lib/store";
-import { Attempt, Mistake } from "@/types";
+import { Attempt, Mistake, PaginationMeta } from "@/types";
 import DownloadZipModal from "@/components/modals/DownloadZipModal";
-import { Eye, Trash2, ChevronLeft, ChevronRight, CheckCircle2, Download } from "lucide-react";
+import {
+  Eye,
+  Trash2,
+  ChevronLeft,
+  ChevronRight,
+  CheckCircle2,
+  Download,
+  AlertTriangle,
+  RefreshCw,
+} from "lucide-react";
 
 const getPaginationPages = (current: number, total: number) => {
   if (total <= 3) return Array.from({ length: total }, (_, i) => i + 1);
@@ -18,7 +27,11 @@ const getPaginationPages = (current: number, total: number) => {
 };
 
 export default function AdminAttemptsPage() {
-  const { attempts, deleteAttempt, dropAllAttempts, currentUser } = useAppStore();
+  const { deleteAttempt, dropAllAttempts, currentUser, loading: authLoading } =
+    useAppStore();
+  const [attempts, setAttempts] = useState<Attempt[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [selectedAttempt, setSelectedAttempt] = useState<Attempt | null>(null);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const [attemptToDelete, setAttemptToDelete] = useState<Attempt | null>(null);
@@ -32,14 +45,67 @@ export default function AdminAttemptsPage() {
 
   const isDevMode = process.env.NODE_ENV === "development";
 
-  // Pagination
-  const pageSize = 10;
+  // Server-side Pagination (20 per page)
+  const pageSize = 20;
   const [currentPage, setCurrentPage] = useState(1);
-  const totalPages = Math.ceil(attempts.length / pageSize) || 1;
-  const paginatedAttempts = attempts.slice(
-    (currentPage - 1) * pageSize,
-    currentPage * pageSize,
+  const [pagination, setPagination] = useState<PaginationMeta>({
+    page: 1,
+    limit: pageSize,
+    total: 0,
+    total_pages: 1,
+  });
+
+  const loadAttempts = useCallback(
+    async (page: number) => {
+      setLoading(true);
+      setFetchError(null);
+      try {
+        const res = await fetch(
+          `/api/attempts?page=${page}&limit=${pageSize}&slim=1`,
+          {
+            credentials: "include",
+            cache: "no-store",
+          },
+        );
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          throw new Error(
+            data?.error || `Failed to load attempts (HTTP ${res.status})`,
+          );
+        }
+        const items = Array.isArray(data?.items)
+          ? data.items
+          : Array.isArray(data)
+            ? data
+            : [];
+        setAttempts(items);
+        if (data?.pagination) {
+          setPagination(data.pagination);
+        } else {
+          setPagination({
+            page,
+            limit: pageSize,
+            total: items.length,
+            total_pages: Math.max(1, Math.ceil(items.length / pageSize)),
+          });
+        }
+      } catch (err: any) {
+        setFetchError(err?.message || "Failed to load attempt records.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [pageSize],
   );
+
+  useEffect(() => {
+    if (authLoading) return;
+    loadAttempts(currentPage);
+  }, [authLoading, currentPage, loadAttempts]);
+
+  const totalPages = Math.max(1, pagination.total_pages);
+  const totalCount = pagination.total;
+  const paginatedAttempts = attempts;
 
   const handleViewAttempt = (attempt: Attempt) => {
     setSelectedAttempt(attempt);
@@ -51,10 +117,24 @@ export default function AdminAttemptsPage() {
     setIsDeleteOpen(true);
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (attemptToDelete) {
-      deleteAttempt(attemptToDelete.id);
+      const ok = await deleteAttempt(attemptToDelete.id);
       setAttemptToDelete(null);
+      if (ok) {
+        const nextPage =
+          attempts.length === 1 && currentPage > 1 ? currentPage - 1 : currentPage;
+        if (nextPage !== currentPage) {
+          setCurrentPage(nextPage);
+        } else {
+          await loadAttempts(nextPage);
+        }
+      } else {
+        setNotification({
+          type: "error",
+          message: "Failed to delete attempt record.",
+        });
+      }
     }
   };
 
@@ -62,6 +142,7 @@ export default function AdminAttemptsPage() {
     const res = await dropAllAttempts(password);
     if (res.success) {
       setCurrentPage(1);
+      await loadAttempts(1);
       setNotification({
         type: "success",
         message: "All attempt records have been successfully dropped.",
@@ -185,7 +266,7 @@ export default function AdminAttemptsPage() {
             <button
               type="button"
               onClick={() => setIsDownloadModalOpen(true)}
-              disabled={attempts.length === 0}
+              disabled={loading || totalCount === 0}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 hover:text-emerald-800 border border-emerald-200/90 font-medium text-xs transition-all shadow-sm group disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
               title="Download reports by month as a ZIP archive"
             >
@@ -199,7 +280,7 @@ export default function AdminAttemptsPage() {
               <button
                 type="button"
                 onClick={() => setIsDropAllOpen(true)}
-                disabled={attempts.length === 0}
+                disabled={loading || totalCount === 0}
                 className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 hover:text-rose-800 border border-rose-200/90 font-medium text-xs transition-all shadow-sm group disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
                 title="Development only: Drop all attempt records with admin password confirmation"
               >
@@ -226,15 +307,37 @@ export default function AdminAttemptsPage() {
           </div>
         )}
 
+        {/* Error Banner */}
+        {fetchError && (
+          <div className="p-3.5 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-700 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <AlertTriangle size={16} className="shrink-0 text-rose-600" />
+              <span className="font-medium">{fetchError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => loadAttempts(currentPage)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-rose-100 border border-rose-200 text-rose-700 font-semibold transition-colors shrink-0"
+            >
+              <RefreshCw size={12} />
+              <span>Retry</span>
+            </button>
+          </div>
+        )}
+
         {/* Table Card */}
         <div className="glass-card overflow-hidden">
           <div className="px-5 py-3 border-b border-[#e2ece5] bg-[#f8faf9] flex items-center justify-between">
             <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
               All Attempts
             </h3>
-            <span className="text-xs text-slate-500 font-mono">
-              {attempts.length} total
-            </span>
+            {loading ? (
+              <span className="inline-block h-4 w-16 bg-slate-200 rounded animate-pulse" />
+            ) : (
+              <span className="text-xs text-slate-500 font-mono">
+                {totalCount} total
+              </span>
+            )}
           </div>
 
           <div className="overflow-x-auto">
@@ -252,7 +355,31 @@ export default function AdminAttemptsPage() {
                 </tr>
               </thead>
               <tbody>
-                {paginatedAttempts.length === 0 ? (
+                {loading ? (
+                  Array.from({ length: 6 }).map((_, idx) => (
+                    <tr key={`skeleton-${idx}`} className="animate-pulse">
+                      <td><div className="h-3.5 w-8 bg-slate-200 rounded" /></td>
+                      <td><div className="h-3.5 w-40 bg-slate-200 rounded" /></td>
+                      <td><div className="h-3.5 w-32 bg-slate-100 rounded" /></td>
+                      <td><div className="h-5 w-16 bg-slate-100 rounded" /></td>
+                      <td><div className="h-5 w-14 bg-slate-100 rounded" /></td>
+                      <td><div className="h-3.5 w-12 bg-slate-100 rounded" /></td>
+                      <td><div className="h-3.5 w-28 bg-slate-100 rounded" /></td>
+                      <td className="text-right">
+                        <div className="inline-flex gap-1.5">
+                          <div className="h-7 w-7 bg-slate-100 rounded-lg" />
+                          <div className="h-7 w-7 bg-slate-100 rounded-lg" />
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                ) : fetchError ? (
+                  <tr>
+                    <td colSpan={8} className="text-center py-8 text-xs text-rose-600">
+                      Unable to load attempts. Use Retry above to try again.
+                    </td>
+                  </tr>
+                ) : paginatedAttempts.length === 0 ? (
                   <tr>
                     <td
                       colSpan={8}
@@ -331,10 +458,9 @@ export default function AdminAttemptsPage() {
           {/* Footer & Pagination */}
           <div className="px-5 py-3 border-t border-[#e2ece5] bg-[#f8faf9] flex items-center justify-between text-xs text-slate-500">
             <div>
-              Showing{" "}
-              {attempts.length === 0 ? 0 : (currentPage - 1) * pageSize + 1} to{" "}
-              {Math.min(currentPage * pageSize, attempts.length)} of{" "}
-              {attempts.length}
+              {loading
+                ? "Loading attempts..."
+                : `Showing ${totalCount === 0 ? 0 : (currentPage - 1) * pageSize + 1} to ${Math.min(currentPage * pageSize, totalCount)} of ${totalCount}`}
             </div>
 
             {totalPages > 1 && (
@@ -401,13 +527,14 @@ export default function AdminAttemptsPage() {
           isOpen={isDownloadModalOpen}
           onClose={() => setIsDownloadModalOpen(false)}
           attempts={attempts}
+          totalAttempts={totalCount}
         />
 
         {isDevMode && (
           <DropAllAttemptsModal
             isOpen={isDropAllOpen}
             currentUser={currentUser}
-            totalAttempts={attempts.length}
+            totalAttempts={totalCount}
             onClose={() => setIsDropAllOpen(false)}
             onConfirm={handleConfirmDropAll}
           />

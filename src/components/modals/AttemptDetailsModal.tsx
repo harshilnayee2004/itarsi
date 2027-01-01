@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Attempt, ModuleObjectVisitSummary, ModuleSessionSummary } from "@/types";
+import { useAppStore } from "@/lib/store";
 import AssessmentPerformanceView from "../attempts/AssessmentPerformanceView";
 import ObjectVisitsSummary from "../attempts/ObjectVisitsSummary";
 import { generateAttemptPdf } from "@/lib/pdfGenerator";
-import { X, Download } from "lucide-react";
+import { X, Download, AlertTriangle, RefreshCw } from "lucide-react";
 
 interface AttemptDetailsModalProps {
   isOpen: boolean;
@@ -18,6 +19,8 @@ export default function AttemptDetailsModal({
   attempt,
   onClose,
 }: AttemptDetailsModalProps) {
+  const { currentUser, loading: authLoading } = useAppStore();
+  const [liveAttempt, setLiveAttempt] = useState<Attempt | null>(null);
   const [liveObjectVisits, setLiveObjectVisits] = useState<
     ModuleObjectVisitSummary[] | null
   >(null);
@@ -25,65 +28,123 @@ export default function AttemptDetailsModal({
     ModuleSessionSummary[] | null
   >(null);
   const [loadingTelemetry, setLoadingTelemetry] = useState(false);
+  const [telemetryError, setTelemetryError] = useState<string | null>(null);
+  const [retryToken, setRetryToken] = useState(0);
+
+  const retryLoad = useCallback(() => {
+    setRetryToken((t) => t + 1);
+  }, []);
 
   useEffect(() => {
-    if (!isOpen || !attempt?.id) {
+    if (!isOpen || !attempt?.id || authLoading || !currentUser) {
+      setLiveAttempt(null);
       setLiveObjectVisits(null);
       setLiveModuleSessions(null);
       setLoadingTelemetry(false);
+      setTelemetryError(null);
       return;
     }
 
     const controller = new AbortController();
     let active = true;
     setLoadingTelemetry(true);
+    setTelemetryError(null);
+
+    const needsFullAttempt = !attempt.raw_data;
 
     Promise.all([
+      needsFullAttempt
+        ? fetch(`/api/attempts/${attempt.id}`, {
+            signal: controller.signal,
+            credentials: "include",
+            cache: "no-store",
+          }).then(async (res) => ({
+            ok: res.ok,
+            status: res.status,
+            data: await res.json().catch(() => null),
+          }))
+        : Promise.resolve(null),
       fetch(`/api/attempts/object-visits?attempt_id=${attempt.id}`, {
         signal: controller.signal,
+        credentials: "include",
         cache: "no-store",
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .catch(() => null),
+      }).then(async (res) => ({
+        ok: res.ok,
+        status: res.status,
+        data: await res.json().catch(() => null),
+      })),
       fetch(`/api/attempts/module-sessions?attempt_id=${attempt.id}`, {
         signal: controller.signal,
+        credentials: "include",
         cache: "no-store",
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .catch(() => null),
-    ]).then(([visitsData, sessionsData]) => {
-      if (!active) return;
+      }).then(async (res) => ({
+        ok: res.ok,
+        status: res.status,
+        data: await res.json().catch(() => null),
+      })),
+    ])
+      .then(([attemptRes, visitsRes, sessionsRes]) => {
+        if (!active) return;
 
-      if (visitsData) {
-        const subBreakdown = Array.isArray(visitsData.by_submodule)
-          ? visitsData.by_submodule
-          : Array.isArray(visitsData.by_module)
-            ? visitsData.by_module
-            : null;
-        if (subBreakdown) {
-          setLiveObjectVisits(subBreakdown);
+        if (attemptRes) {
+          if (attemptRes.ok && attemptRes.data) {
+            setLiveAttempt(attemptRes.data as Attempt);
+          } else if (!attemptRes.ok) {
+            setTelemetryError(
+              attemptRes.data?.error ||
+                `Failed to load full attempt details (HTTP ${attemptRes.status}).`,
+            );
+          }
         }
-      }
 
-      if (sessionsData && Array.isArray(sessionsData.modules)) {
-        setLiveModuleSessions(sessionsData.modules);
-      }
+        if (visitsRes.ok && visitsRes.data) {
+          const subBreakdown = Array.isArray(visitsRes.data.by_submodule)
+            ? visitsRes.data.by_submodule
+            : Array.isArray(visitsRes.data.by_module)
+              ? visitsRes.data.by_module
+              : null;
+          if (subBreakdown) {
+            setLiveObjectVisits(subBreakdown);
+          }
+        } else if (!visitsRes.ok) {
+          setTelemetryError(
+            visitsRes.data?.error ||
+              `Failed to load object visits (HTTP ${visitsRes.status}).`,
+          );
+        }
 
-      setLoadingTelemetry(false);
-    });
+        if (sessionsRes.ok && sessionsRes.data && Array.isArray(sessionsRes.data.modules)) {
+          setLiveModuleSessions(sessionsRes.data.modules);
+        } else if (!sessionsRes.ok) {
+          setTelemetryError(
+            (prev) =>
+              prev ||
+              sessionsRes.data?.error ||
+              `Failed to load module sessions (HTTP ${sessionsRes.status}).`,
+          );
+        }
+
+        setLoadingTelemetry(false);
+      })
+      .catch((err) => {
+        if (!active || err?.name === "AbortError") return;
+        setTelemetryError("Network error while loading attempt details.");
+        setLoadingTelemetry(false);
+      });
 
     return () => {
       active = false;
       controller.abort();
     };
-  }, [isOpen, attempt?.id]);
+  }, [isOpen, attempt?.id, attempt?.raw_data, authLoading, currentUser, retryToken]);
 
   if (!isOpen || !attempt) return null;
 
+  const baseAttempt = liveAttempt ?? attempt;
   const hydratedAttempt: Attempt = {
-    ...attempt,
-    object_visits: liveObjectVisits ?? attempt.object_visits,
-    module_sessions: liveModuleSessions ?? attempt.module_sessions,
+    ...baseAttempt,
+    object_visits: liveObjectVisits ?? baseAttempt.object_visits,
+    module_sessions: liveModuleSessions ?? baseAttempt.module_sessions,
   };
 
   const isPassed =
@@ -175,6 +236,24 @@ export default function AttemptDetailsModal({
               </span>
             </div>
           </div>
+
+          {/* Telemetry Error Banner */}
+          {telemetryError && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle size={14} className="shrink-0" />
+                <span>{telemetryError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={retryLoad}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-rose-200 text-rose-700 hover:bg-rose-100 font-semibold shrink-0"
+              >
+                <RefreshCw size={12} />
+                <span>Retry</span>
+              </button>
+            </div>
+          )}
 
           {/* Per-Module Object Visits */}
           <ObjectVisitsSummary

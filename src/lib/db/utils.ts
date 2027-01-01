@@ -18,6 +18,7 @@ import {
   QuestionOptionKey,
   QuestionnaireResult,
   QuestionnaireAnswerRecord,
+  UserModuleStats,
 } from "@/types";
 import {
   CANONICAL_SUBMODULES,
@@ -189,7 +190,99 @@ export function mapUserRow(row: RawUserRow): User {
   };
 }
 
-export function mapAttemptRow(row: RawAttemptRow): Attempt {
+export function sanitizeUser<T extends { password?: string | null }>(
+  user: T,
+): Omit<T, "password"> {
+  const { password: _pwd, ...safe } = user;
+  return safe;
+}
+
+export function build7DayBuckets(
+  recentRows: Array<{
+    module_id: number | string;
+    started_at: string | Date;
+  }>,
+  tzOffsetMinutes = 0,
+): {
+  labels: string[];
+  recent_attempts_7_days: number;
+  module_stats: UserModuleStats[];
+} {
+  const offsetMs = Number.isFinite(tzOffsetMinutes)
+    ? tzOffsetMinutes * 60 * 1000
+    : 0;
+  const nowShifted = new Date(Date.now() - offsetMs);
+  const baseYear = nowShifted.getUTCFullYear();
+  const baseMonth = nowShifted.getUTCMonth();
+  const baseDay = nowShifted.getUTCDate();
+
+  const labels: string[] = [];
+  const dayKeys: string[] = [];
+  const dayIdxMap = new Map<string, number>();
+
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(Date.UTC(baseYear, baseMonth, baseDay - i));
+    const monthNames = [
+      "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+      "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    const label = `${monthNames[d.getUTCMonth()]} ${d.getUTCDate()}`;
+    const key = `${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`;
+    dayIdxMap.set(key, labels.length);
+    dayKeys.push(key);
+    labels.push(label);
+  }
+
+  const moduleCountsMap = new Map<number, number[]>();
+  const moduleTotalsMap = new Map<number, number>();
+  for (const mod of MODULE_CATALOG) {
+    moduleCountsMap.set(mod.id, new Array(7).fill(0));
+    moduleTotalsMap.set(mod.id, 0);
+  }
+
+  let recentTotal = 0;
+  for (const row of recentRows) {
+    const modId = Number(row.module_id);
+    if (!row.started_at) continue;
+    const rawMs =
+      row.started_at instanceof Date
+        ? row.started_at.getTime()
+        : Date.parse(String(row.started_at));
+    if (Number.isNaN(rawMs)) continue;
+
+    const shifted = new Date(rawMs - offsetMs);
+    const key = `${shifted.getUTCFullYear()}-${shifted.getUTCMonth()}-${shifted.getUTCDate()}`;
+    const idx = dayIdxMap.get(key);
+    if (idx !== undefined) {
+      recentTotal += 1;
+      if (!moduleCountsMap.has(modId)) {
+        moduleCountsMap.set(modId, new Array(7).fill(0));
+        moduleTotalsMap.set(modId, 0);
+      }
+      moduleCountsMap.get(modId)![idx] += 1;
+      moduleTotalsMap.set(modId, (moduleTotalsMap.get(modId) || 0) + 1);
+    }
+  }
+
+  const module_stats: UserModuleStats[] = MODULE_CATALOG.map((mod) => ({
+    module_id: mod.id,
+    module_name: mod.name,
+    total_attempts: moduleTotalsMap.get(mod.id) || 0,
+    daily_attempt_counts: moduleCountsMap.get(mod.id) || new Array(7).fill(0),
+  }));
+
+  void dayKeys;
+  return {
+    labels,
+    recent_attempts_7_days: recentTotal,
+    module_stats,
+  };
+}
+
+export function mapAttemptRow(
+  row: RawAttemptRow,
+  options?: { slim?: boolean },
+): Attempt {
   let parsedSteps: any = null;
   try {
     if (row.steps) {
@@ -375,6 +468,8 @@ export function mapAttemptRow(row: RawAttemptRow): Attempt {
     (isObjectPayload ? parsedSteps.end_reason || parsedSteps.endReason : null) ||
     null;
 
+  const isSlim = Boolean(options?.slim);
+
   return {
     id: Number(row.id),
     user_id: Number(row.user_id),
@@ -420,18 +515,20 @@ export function mapAttemptRow(row: RawAttemptRow): Attempt {
         : isPass
           ? "COMPLETED"
           : "FAILED",
-    summary,
-    performance,
-    telemetry,
-    scores_breakdown: isObjectPayload
-      ? (parsedSteps.scores_breakdown || parsedSteps.scoresBreakdown)
-      : (row as any).scores_breakdown
-        ? (typeof (row as any).scores_breakdown === "string" ? JSON.parse((row as any).scores_breakdown) : (row as any).scores_breakdown)
-        : undefined,
-    marksBreakdown: isObjectPayload ? parsedSteps.marksBreakdown : undefined,
-    performances: isObjectPayload ? parsedSteps.performances : undefined,
-    mistakes,
-    signal_records: isObjectPayload ? parsedSteps.signal_records : undefined,
+    summary: isSlim ? undefined : summary,
+    performance: isSlim ? undefined : performance,
+    telemetry: isSlim ? undefined : telemetry,
+    scores_breakdown: isSlim
+      ? undefined
+      : isObjectPayload
+        ? (parsedSteps.scores_breakdown || parsedSteps.scoresBreakdown)
+        : (row as any).scores_breakdown
+          ? (typeof (row as any).scores_breakdown === "string" ? JSON.parse((row as any).scores_breakdown) : (row as any).scores_breakdown)
+          : undefined,
+    marksBreakdown: isSlim ? undefined : (isObjectPayload ? parsedSteps.marksBreakdown : undefined),
+    performances: isSlim ? undefined : (isObjectPayload ? parsedSteps.performances : undefined),
+    mistakes: isSlim ? [] : mistakes,
+    signal_records: isSlim ? undefined : (isObjectPayload ? parsedSteps.signal_records : undefined),
     started_at: startedAtStr,
     completed_at: completedAtStr,
     completedAt: completedAtStr,
@@ -440,7 +537,7 @@ export function mapAttemptRow(row: RawAttemptRow): Attempt {
     end_reason: endReasonVal,
     endReason: endReasonVal,
     timestamp: startedAtStr,
-    raw_data: isObjectPayload ? parsedSteps : undefined,
+    raw_data: isSlim ? undefined : (isObjectPayload ? parsedSteps : undefined),
   };
 }
 

@@ -13,6 +13,9 @@ import {
   CreateQuestionInput,
   QuestionnaireResult,
   CreateQuestionnaireResultInput,
+  PaginatedResult,
+  UsersListStats,
+  DashboardSummaryStats,
 } from "@/types";
 import {
   DatabaseAdapter,
@@ -46,6 +49,7 @@ import {
   toUtcIsoString,
   isRunningAttemptStatusValue,
   sanitizeVisitObjectName,
+  build7DayBuckets,
 } from "./utils";
 import {
   ALL_MODULE_PERMISSION_FIELDS,
@@ -58,10 +62,26 @@ import {
 } from "../constants";
 import { DEFAULT_SEED_USERS } from "./seed";
 
+const SQLITE_SCHEMA_VERSION = "2027_01_perf_indexes_v1";
+
+const SAFE_USER_SELECT_COLUMNS = [
+  "id",
+  "email",
+  "role",
+  "status",
+  "last_login",
+  "name",
+  "division",
+  "designation",
+  ...ALL_MODULE_PERMISSION_FIELDS,
+].join(", ");
+
 export class SqliteAdapter implements DatabaseAdapter {
   readonly dialect = "sqlite" as const;
   private db: Database.Database | null = null;
   private filePath: string;
+  private schemaInitialized = false;
+  private lastSweepMs = 0;
 
   constructor(filePath: string) {
     this.filePath = filePath;
@@ -72,7 +92,7 @@ export class SqliteAdapter implements DatabaseAdapter {
       this.db = new Database(this.filePath);
       this.db.pragma("journal_mode = WAL");
       this.db.pragma("foreign_keys = ON");
-      this.initSchema();
+      this.ensureSchemaOnce();
     }
     return this.db;
   }
@@ -80,9 +100,28 @@ export class SqliteAdapter implements DatabaseAdapter {
   public async init(): Promise<void> {
     const alreadyOpen = Boolean(this.db);
     this.getDb();
-    if (alreadyOpen) {
-      this.initSchema();
+    if (alreadyOpen && !this.schemaInitialized) {
+      this.ensureSchemaOnce();
     }
+  }
+
+  private ensureSchemaOnce(): void {
+    if (!this.db || this.schemaInitialized) return;
+    try {
+      const row = this.db
+        .prepare(
+          `SELECT version FROM schema_metadata WHERE key = 'schema_version' LIMIT 1`,
+        )
+        .get() as { version?: string } | undefined;
+      if (row?.version === SQLITE_SCHEMA_VERSION) {
+        this.schemaInitialized = true;
+        return;
+      }
+    } catch {
+      // schema_metadata does not exist yet
+    }
+    this.initSchema();
+    this.schemaInitialized = true;
   }
 
   private initSchema(): void {
@@ -253,6 +292,9 @@ export class SqliteAdapter implements DatabaseAdapter {
         updated_at DATETIME NOT NULL
       );
 
+      CREATE INDEX IF NOT EXISTS idx_mse_attempt_id
+        ON module_session_entries(attempt_id);
+
       CREATE INDEX IF NOT EXISTS idx_mse_attempt_user
         ON module_session_entries(attempt_id, user_id);
 
@@ -261,6 +303,33 @@ export class SqliteAdapter implements DatabaseAdapter {
 
       CREATE INDEX IF NOT EXISTS idx_mse_user_mod_sub
         ON module_session_entries(user_id, main_module, sub_module);
+
+      CREATE INDEX IF NOT EXISTS idx_users_email
+        ON users(email);
+
+      CREATE INDEX IF NOT EXISTS idx_users_lower_email
+        ON users(LOWER(email));
+
+      CREATE INDEX IF NOT EXISTS idx_attempts_user_id
+        ON attempts(user_id);
+
+      CREATE INDEX IF NOT EXISTS idx_attempts_started_at
+        ON attempts(started_at);
+
+      CREATE INDEX IF NOT EXISTS idx_attempts_user_started
+        ON attempts(user_id, started_at);
+
+      CREATE INDEX IF NOT EXISTS idx_object_visits_attempt_id
+        ON object_visits(attempt_id);
+
+      CREATE INDEX IF NOT EXISTS idx_questionnaire_results_user_submitted
+        ON questionnaire_results(user_id, submitted_at);
+
+      CREATE TABLE IF NOT EXISTS schema_metadata (
+        key TEXT PRIMARY KEY,
+        version TEXT NOT NULL,
+        updated_at DATETIME NOT NULL
+      );
     `);
 
     // Ensure object_visits table has submodule_id column
@@ -478,6 +547,16 @@ export class SqliteAdapter implements DatabaseAdapter {
     if (countRow && countRow.cnt === 0) {
       this.seedInitialData();
     }
+
+    this.db
+      .prepare(
+        `INSERT INTO schema_metadata (key, version, updated_at)
+         VALUES ('schema_version', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET
+           version = excluded.version,
+           updated_at = excluded.updated_at`,
+      )
+      .run(SQLITE_SCHEMA_VERSION, new Date().toISOString());
   }
 
   private normalizeLegacySubmoduleRows(): void {
@@ -635,9 +714,72 @@ export class SqliteAdapter implements DatabaseAdapter {
   public async getAllUsers(): Promise<User[]> {
     const db = this.getDb();
     const rows = db
-      .prepare("SELECT * FROM users ORDER BY id ASC")
+      .prepare(`SELECT ${SAFE_USER_SELECT_COLUMNS} FROM users ORDER BY id ASC`)
       .all() as RawUserRow[];
     return rows.map(mapUserRow);
+  }
+
+  public async getUsersPaginated(options?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+  }): Promise<PaginatedResult<User> & { stats: UsersListStats }> {
+    const db = this.getDb();
+    const page = Math.max(1, Number(options?.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(options?.limit) || 20));
+    const offset = (page - 1) * limit;
+    const search = (options?.search || "").trim().toLowerCase();
+
+    const params: any[] = [];
+    let whereSql = "";
+    if (search) {
+      const pattern = `%${search}%`;
+      params.push(pattern, pattern, pattern);
+      whereSql = `WHERE (LOWER(email) LIKE ? OR LOWER(COALESCE(name, '')) LIKE ? OR LOWER(COALESCE(role, '')) LIKE ?)`;
+    }
+
+    const rows = db
+      .prepare(
+        `SELECT ${SAFE_USER_SELECT_COLUMNS} FROM users ${whereSql} ORDER BY id ASC LIMIT ? OFFSET ?`,
+      )
+      .all(...params, limit, offset) as RawUserRow[];
+
+    const countRow = db
+      .prepare(`SELECT COUNT(*) AS total FROM users ${whereSql}`)
+      .get(...params) as { total: number };
+
+    const statsRow = db
+      .prepare(`
+        SELECT
+          COUNT(*) AS total_users,
+          COALESCE(SUM(CASE WHEN status THEN 1 ELSE 0 END), 0) AS active_users,
+          COALESCE(SUM(CASE WHEN role = 'admin' THEN 1 ELSE 0 END), 0) AS admin_count,
+          COALESCE(SUM(CASE WHEN role != 'admin' THEN 1 ELSE 0 END), 0) AS crew_count
+        FROM users
+      `)
+      .get() as {
+      total_users: number;
+      active_users: number;
+      admin_count: number;
+      crew_count: number;
+    };
+
+    const total = Number(countRow?.total || 0);
+    return {
+      items: rows.map(mapUserRow),
+      pagination: {
+        page,
+        limit,
+        total,
+        total_pages: Math.max(1, Math.ceil(total / limit)),
+      },
+      stats: {
+        total_users: Number(statsRow?.total_users || 0),
+        active_users: Number(statsRow?.active_users || 0),
+        admin_count: Number(statsRow?.admin_count || 0),
+        crew_count: Number(statsRow?.crew_count || 0),
+      },
+    };
   }
 
   public async getUserById(id: number): Promise<User | null> {
@@ -771,8 +913,240 @@ export class SqliteAdapter implements DatabaseAdapter {
 
   // --- Attempts CRUD ---
 
-  public async getAllAttempts(): Promise<Attempt[]> {
+  private maybeSweepStaleHeartbeatAttemptsSync(minIntervalMs = 15000): void {
+    const now = Date.now();
+    if (now - this.lastSweepMs < minIntervalMs) {
+      return;
+    }
+    this.lastSweepMs = now;
     this.sweepStaleHeartbeatAttemptsSync();
+  }
+
+  public async getDashboardStats(options?: {
+    userId?: number;
+    tzOffsetMinutes?: number;
+  }): Promise<DashboardSummaryStats> {
+    this.maybeSweepStaleHeartbeatAttemptsSync();
+    const db = this.getDb();
+
+    const hasUser =
+      typeof options?.userId === "number" && Number.isInteger(options.userId);
+    const params: any[] = hasUser ? [options!.userId] : [];
+    const userWhere = hasUser ? "WHERE user_id = ?" : "";
+
+    const scalarRows = db
+      .prepare(
+        `SELECT module_id, started_at, ended_at, attempt_status, result, steps FROM attempts ${userWhere}`,
+      )
+      .all(...params) as Array<{
+      module_id: number;
+      started_at: string;
+      ended_at: string | null;
+      attempt_status: string | null;
+      result: string | null;
+      steps: string | null;
+    }>;
+
+    let runningAttempts = 0;
+    let totalSuccessful = 0;
+    const recentRows: Array<{ module_id: number; started_at: string }> = [];
+    const cutoffMs = Date.now() - 9 * 24 * 60 * 60 * 1000;
+
+    for (const r of scalarRows) {
+      const s = (r.attempt_status || "").trim().toLowerCase();
+      let resStr = (r.result || "").trim().toUpperCase();
+      if (!resStr && r.steps) {
+        try {
+          const parsed = JSON.parse(r.steps);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            resStr = String(parsed.summary?.result || parsed.result || "")
+              .trim()
+              .toUpperCase();
+          }
+        } catch {}
+      }
+      const isRunning =
+        isRunningAttemptStatusValue(s) ||
+        (!r.ended_at &&
+          (resStr === "YET TO ATTEMPT" ||
+            resStr === "IN PROGRESS" ||
+            resStr === "IN_PROGRESS"));
+      if (isRunning) {
+        runningAttempts += 1;
+      } else if (resStr === "PASS" || resStr === "PASSED") {
+        totalSuccessful += 1;
+      }
+
+      if (r.started_at) {
+        const ms = Date.parse(r.started_at);
+        if (!Number.isNaN(ms) && ms >= cutoffMs) {
+          recentRows.push({ module_id: r.module_id, started_at: r.started_at });
+        }
+      }
+    }
+
+    const totalAttempts = scalarRows.length;
+    const totalFailed = Math.max(
+      0,
+      totalAttempts - runningAttempts - totalSuccessful,
+    );
+    const buckets = build7DayBuckets(recentRows, options?.tzOffsetMinutes || 0);
+
+    const userAgg = hasUser
+      ? { total_users: 1, active_users: 1 }
+      : (db
+          .prepare(
+            `SELECT COUNT(*) AS total_users, COALESCE(SUM(CASE WHEN status THEN 1 ELSE 0 END), 0) AS active_users FROM users`,
+          )
+          .get() as { total_users: number; active_users: number });
+
+    return {
+      total_users: Number(userAgg?.total_users || 0),
+      active_users: Number(userAgg?.active_users || 0),
+      total_attempts: totalAttempts,
+      total_successful: totalSuccessful,
+      total_failed: totalFailed,
+      running_attempts: runningAttempts,
+      labels: buckets.labels,
+      recent_attempts_7_days: buckets.recent_attempts_7_days,
+      module_stats: buckets.module_stats,
+      modules_data: buckets.module_stats,
+    };
+  }
+
+  public async getAttemptsPaginated(options?: {
+    page?: number;
+    limit?: number;
+    userId?: number;
+    moduleId?: number;
+    slim?: boolean;
+    includeTelemetry?: boolean;
+  }): Promise<PaginatedResult<Attempt>> {
+    this.maybeSweepStaleHeartbeatAttemptsSync();
+    const db = this.getDb();
+
+    const page = Math.max(1, Number(options?.page) || 1);
+    const limit = Math.min(200, Math.max(1, Number(options?.limit) || 20));
+    const offset = (page - 1) * limit;
+    const slim = Boolean(options?.slim);
+    const includeTelemetry =
+      options?.includeTelemetry !== undefined ? options.includeTelemetry : !slim;
+
+    const conditions: string[] = [];
+    const params: any[] = [];
+    if (options?.userId !== undefined) {
+      conditions.push("a.user_id = ?");
+      params.push(options.userId);
+    }
+    if (options?.moduleId !== undefined) {
+      conditions.push("a.module_id = ?");
+      params.push(options.moduleId);
+    }
+    const whereSql =
+      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+    const countRow = db
+      .prepare(`SELECT COUNT(*) AS total FROM attempts a ${whereSql}`)
+      .get(...params) as { total: number };
+    const total = Number(countRow?.total || 0);
+
+    const rows = db
+      .prepare(`
+        SELECT
+          a.*,
+          u.email as user_email,
+          u.name as user_name,
+          u.division as user_division,
+          u.designation as user_designation
+        FROM attempts a
+        LEFT JOIN users u ON a.user_id = u.id
+        ${whereSql}
+        ORDER BY a.id DESC
+        LIMIT ? OFFSET ?
+      `)
+      .all(...params, limit, offset) as RawAttemptRow[];
+
+    if (rows.length === 0) {
+      return {
+        items: [],
+        pagination: {
+          page,
+          limit,
+          total,
+          total_pages: Math.max(1, Math.ceil(total / limit)),
+        },
+      };
+    }
+
+    const visitsByAttempt = new Map<number, ObjectVisit[]>();
+    const sessionsByAttempt = new Map<number, ModuleSessionEntry[]>();
+    let catalogItems: EquipmentCatalogItem[] = [];
+    let syncedSubmodules = new Set<string>();
+
+    if (includeTelemetry) {
+      const attemptIds = rows.map((r) => Number(r.id));
+      const placeholders = attemptIds.map(() => "?").join(", ");
+
+      catalogItems = (
+        db
+          .prepare(`SELECT * FROM equipment_catalog ORDER BY id ASC`)
+          .all() as RawEquipmentCatalogRow[]
+      ).map(mapEquipmentCatalogRow);
+      syncedSubmodules = this.getSyncedSubmoduleKeysSync(db);
+
+      const visitRows = db
+        .prepare(
+          `SELECT * FROM object_visits WHERE attempt_id IN (${placeholders}) ORDER BY id ASC`,
+        )
+        .all(...attemptIds) as RawObjectVisitRow[];
+      for (const vr of visitRows) {
+        const mapped = mapObjectVisitRow(vr);
+        const list = visitsByAttempt.get(mapped.attempt_id) ?? [];
+        list.push(mapped);
+        visitsByAttempt.set(mapped.attempt_id, list);
+      }
+
+      const sessionRows = db
+        .prepare(
+          `SELECT * FROM module_session_entries WHERE attempt_id IN (${placeholders}) ORDER BY entry_sequence ASC, id ASC`,
+        )
+        .all(...attemptIds) as RawModuleSessionEntryRow[];
+      for (const sr of sessionRows) {
+        const mapped = mapModuleSessionEntryRow(sr);
+        const list = sessionsByAttempt.get(mapped.attempt_id) ?? [];
+        list.push(mapped);
+        sessionsByAttempt.set(mapped.attempt_id, list);
+      }
+    }
+
+    const items = rows.map((row) => {
+      const attempt = mapAttemptRow(row, { slim });
+      if (includeTelemetry) {
+        attempt.object_visits = groupObjectVisitsBySubmodule(
+          visitsByAttempt.get(attempt.id) ?? [],
+          catalogItems,
+          syncedSubmodules,
+        );
+        attempt.module_sessions = summarizeModuleSessions(
+          sessionsByAttempt.get(attempt.id) ?? [],
+        );
+      }
+      return attempt;
+    });
+
+    return {
+      items,
+      pagination: {
+        page,
+        limit,
+        total,
+        total_pages: Math.max(1, Math.ceil(total / limit)),
+      },
+    };
+  }
+
+  public async getAllAttempts(): Promise<Attempt[]> {
+    this.maybeSweepStaleHeartbeatAttemptsSync();
     const db = this.getDb();
     const rows = db
       .prepare(`
@@ -2437,5 +2811,7 @@ export class SqliteAdapter implements DatabaseAdapter {
       this.db.close();
       this.db = null;
     }
+    this.schemaInitialized = false;
+    this.lastSweepMs = 0;
   }
 }

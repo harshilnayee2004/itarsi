@@ -400,6 +400,38 @@ export interface UserDashboardStats {
   recent_attempts: Attempt[];
 }
 
+export interface PaginationMeta {
+  page: number;
+  limit: number;
+  total: number;
+  total_pages: number;
+}
+
+export interface PaginatedResult<T> {
+  items: T[];
+  pagination: PaginationMeta;
+}
+
+export interface UsersListStats {
+  total_users: number;
+  active_users: number;
+  admin_count: number;
+  crew_count: number;
+}
+
+export interface DashboardSummaryStats {
+  total_users: number;
+  active_users: number;
+  total_attempts: number;
+  total_successful: number;
+  total_failed: number;
+  running_attempts: number;
+  labels: string[];
+  recent_attempts_7_days: number;
+  module_stats: UserModuleStats[];
+  modules_data: UserModuleStats[];
+}
+
 export type QuestionOptionKey = "A" | "B" | "C" | "D";
 
 export type QuestionLanguage = "en" | "hi";

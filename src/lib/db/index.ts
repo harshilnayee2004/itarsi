@@ -12,6 +12,9 @@ import {
   CreateQuestionInput,
   QuestionnaireResult,
   CreateQuestionnaireResultInput,
+  PaginatedResult,
+  UsersListStats,
+  DashboardSummaryStats,
 } from "@/types";
 import { DatabaseAdapter, DatabaseConfig, DatabaseDialect } from "./types";
 import { getDatabaseConfig } from "./config";
@@ -24,9 +27,33 @@ declare global {
   var _crewDbAdapter: DatabaseAdapter | undefined;
   // eslint-disable-next-line no-var
   var _crewDbConfig: DatabaseConfig | undefined;
+  // eslint-disable-next-line no-var
+  var _userByIdCache:
+    | Map<string, { user: User | null; expiresAt: number }>
+    | undefined;
 }
 
-const ADAPTER_VERSION = "v8_itarsi_modules";
+const ADAPTER_VERSION = "v9_perf_cache";
+const USER_CACHE_TTL_MS = 30 * 1000;
+
+function getCacheScopeKey(): string {
+  const c = getDatabaseConfig();
+  return `${c.dialect}::${c.connectionString || ""}::${c.filePath || ""}`;
+}
+
+export function invalidateUserCache(userId?: number): void {
+  if (!global._userByIdCache) return;
+  if (userId === undefined) {
+    global._userByIdCache.clear();
+    return;
+  }
+  const suffix = `::${userId}`;
+  for (const key of Array.from(global._userByIdCache.keys())) {
+    if (key.endsWith(suffix)) {
+      global._userByIdCache.delete(key);
+    }
+  }
+}
 
 export function getAdapter(): DatabaseAdapter {
   const config = getDatabaseConfig();
@@ -51,6 +78,7 @@ export function getAdapter(): DatabaseAdapter {
     }
     global._crewDbConfig = config;
     (global as any)._crewDbVersion = ADAPTER_VERSION;
+    invalidateUserCache();
   }
 
   return global._crewDbAdapter;
@@ -67,9 +95,33 @@ export async function getAllUsers(): Promise<User[]> {
   return adapter.getAllUsers();
 }
 
+export async function getUsersPaginated(options?: {
+  page?: number;
+  limit?: number;
+  search?: string;
+}): Promise<PaginatedResult<User> & { stats: UsersListStats }> {
+  const adapter = getAdapter();
+  return adapter.getUsersPaginated(options);
+}
+
 export async function getUserById(id: number): Promise<User | null> {
   const adapter = getAdapter();
-  return adapter.getUserById(id);
+  if (!global._userByIdCache) {
+    global._userByIdCache = new Map();
+  }
+  const cacheKey = `${getCacheScopeKey()}::${id}`;
+  const cached = global._userByIdCache.get(cacheKey);
+  const now = Date.now();
+  if (cached && cached.expiresAt > now) {
+    return cached.user;
+  }
+
+  const user = await adapter.getUserById(id);
+  global._userByIdCache.set(cacheKey, {
+    user,
+    expiresAt: now + USER_CACHE_TTL_MS,
+  });
+  return user;
 }
 
 export async function getUserByEmail(email: string): Promise<User | null> {
@@ -81,7 +133,9 @@ export async function createUser(
   userData: Omit<User, "id" | "last_login">,
 ): Promise<User> {
   const adapter = getAdapter();
-  return adapter.createUser(userData);
+  const created = await adapter.createUser(userData);
+  invalidateUserCache(created.id);
+  return created;
 }
 
 export async function updateUser(
@@ -89,15 +143,39 @@ export async function updateUser(
   updates: Partial<User>,
 ): Promise<User | null> {
   const adapter = getAdapter();
-  return adapter.updateUser(id, updates);
+  const updated = await adapter.updateUser(id, updates);
+  invalidateUserCache(id);
+  return updated;
 }
 
 export async function deleteUser(id: number): Promise<boolean> {
   const adapter = getAdapter();
-  return adapter.deleteUser(id);
+  const deleted = await adapter.deleteUser(id);
+  invalidateUserCache(id);
+  return deleted;
 }
 
 // ----------------- ATTEMPTS CRUD -----------------
+
+export async function getDashboardStats(options?: {
+  userId?: number;
+  tzOffsetMinutes?: number;
+}): Promise<DashboardSummaryStats> {
+  const adapter = getAdapter();
+  return adapter.getDashboardStats(options);
+}
+
+export async function getAttemptsPaginated(options?: {
+  page?: number;
+  limit?: number;
+  userId?: number;
+  moduleId?: number;
+  slim?: boolean;
+  includeTelemetry?: boolean;
+}): Promise<PaginatedResult<Attempt>> {
+  const adapter = getAdapter();
+  return adapter.getAttemptsPaginated(options);
+}
 
 export async function getAllAttempts(): Promise<Attempt[]> {
   const adapter = getAdapter();

@@ -4,6 +4,8 @@ import { authorizeCatalogSyncRequest } from "@/lib/authSession";
 import { normalizeAndValidateCatalogItems } from "@/lib/catalogImport";
 import { syncEquipmentCatalog } from "@/lib/db";
 
+export const dynamic = "force-dynamic";
+
 export async function POST(request: Request) {
   const ROUTE = "POST /api/equipment-catalog/sync";
   try {

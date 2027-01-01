@@ -10,21 +10,61 @@ interface DownloadZipModalProps {
   isOpen: boolean;
   onClose: () => void;
   attempts: Attempt[];
+  totalAttempts?: number;
 }
 
 export default function DownloadZipModal({
   isOpen,
   onClose,
   attempts,
+  totalAttempts,
 }: DownloadZipModalProps) {
   const [selectedMonth, setSelectedMonth] = useState<string>("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [allAttempts, setAllAttempts] = useState<Attempt[]>(attempts);
+  const [loadingList, setLoadingList] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const fetchFullList = React.useCallback(async () => {
+    setLoadingList(true);
+    setLoadError(null);
+    try {
+      const res = await fetch("/api/attempts", {
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.error || `HTTP ${res.status}`);
+      }
+      const data: Attempt[] = await res.json();
+      setAllAttempts(Array.isArray(data) ? data : []);
+    } catch (err: any) {
+      setLoadError(err?.message || "Failed to load full attempt records.");
+    } finally {
+      setLoadingList(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const needsFull =
+      attempts.some((a) => !a.raw_data) ||
+      (typeof totalAttempts === "number" && attempts.length < totalAttempts);
+    if (needsFull) {
+      fetchFullList();
+    } else {
+      setAllAttempts(attempts);
+      setLoadError(null);
+      setLoadingList(false);
+    }
+  }, [isOpen, attempts, totalAttempts, fetchFullList]);
 
   // Group attempts by Month-Year (e.g., "Oct 2026")
   const groupedAttempts = useMemo(() => {
     const groups: Record<string, Attempt[]> = {};
-    attempts.forEach((attempt) => {
+    allAttempts.forEach((attempt) => {
       if (!attempt.started_at) return;
       
       const date = new Date(attempt.started_at);
@@ -153,7 +193,23 @@ export default function DownloadZipModal({
 
         {/* Content Body */}
         <div className="p-5 space-y-4">
-          {monthOptions.length === 0 ? (
+          {loadingList ? (
+            <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-500">
+              <Loader2 size={15} className="animate-spin text-emerald-600" />
+              <span>Loading attempt records for ZIP archive...</span>
+            </div>
+          ) : loadError ? (
+            <div className="text-center py-6 space-y-2.5">
+              <p className="text-rose-600 text-xs">{loadError}</p>
+              <button
+                type="button"
+                onClick={fetchFullList}
+                className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-semibold"
+              >
+                Retry
+              </button>
+            </div>
+          ) : monthOptions.length === 0 ? (
             <div className="text-center py-6">
               <p className="text-slate-500 text-xs">No attempt data available to download.</p>
             </div>

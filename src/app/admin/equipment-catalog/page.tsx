@@ -106,7 +106,10 @@ export default function AdminEquipmentCatalogPage() {
     setLoadingCatalog(true);
     setFetchError(null);
     try {
-      const res = await fetch("/api/equipment-catalog", { cache: "no-store" });
+      const res = await fetch("/api/equipment-catalog", {
+        credentials: "include",
+        cache: "no-store",
+      });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
         setFetchError(

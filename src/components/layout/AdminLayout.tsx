@@ -26,7 +26,7 @@ interface AdminLayoutProps {
 export default function AdminLayout({ children }: AdminLayoutProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { currentUser, logout, switchUser } = useAppStore();
+  const { currentUser, loading: authLoading, logout, switchUser } = useAppStore();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
 
@@ -191,9 +191,13 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
                   />
                   <div className="absolute right-0 mt-1.5 w-48 bg-white/90 backdrop-blur-xl border border-[#e2ece5] rounded-lg shadow-lg p-1.5 z-50 text-xs">
                     <div className="px-2.5 py-2 border-b border-slate-100/80">
-                      <p className="font-medium text-slate-900 truncate">
-                        {currentUser?.email}
-                      </p>
+                      {authLoading && !currentUser ? (
+                        <div className="h-3 w-32 bg-slate-200 rounded animate-pulse mb-1" />
+                      ) : (
+                        <p className="font-medium text-slate-900 truncate">
+                          {currentUser?.email || "Admin"}
+                        </p>
+                      )}
                       <span className="text-[10px] text-[#2e7d5b] font-mono font-semibold">
                         ADMINISTRATOR
                       </span>

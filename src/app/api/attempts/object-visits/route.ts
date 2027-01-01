@@ -21,6 +21,8 @@ import {
 } from "@/lib/db";
 import { extractVisitedObjectsFromPayload } from "@/lib/objectVisitIngest";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(request: Request) {
   const ROUTE = "GET /api/attempts/object-visits";
   try {

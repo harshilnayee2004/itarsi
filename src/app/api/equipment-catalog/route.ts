@@ -8,6 +8,8 @@ import {
 } from "@/lib/constants";
 import { getEquipmentCatalog } from "@/lib/db";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(request: Request) {
   try {
     const { user, errorResponse } = await requireAuthenticatedUser(request);

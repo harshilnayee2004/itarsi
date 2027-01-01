@@ -6,17 +6,18 @@ import { useAppStore } from "@/lib/store";
 
 export default function RootPage() {
   const router = useRouter();
-  const { currentUser } = useAppStore();
+  const { currentUser, loading } = useAppStore();
 
   useEffect(() => {
+    if (loading) return;
     if (!currentUser) {
-      router.push("/login");
+      router.replace("/login");
     } else if (currentUser.role === "admin") {
-      router.push("/admin/dashboard");
+      router.replace("/admin/dashboard");
     } else {
-      router.push("/user/dashboard");
+      router.replace("/user/dashboard");
     }
-  }, [currentUser, router]);
+  }, [currentUser, loading, router]);
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[#020617] text-white">

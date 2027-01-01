@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  AlertTriangle,
   CheckCircle2,
   ClipboardList,
   Edit2,
@@ -80,6 +81,7 @@ export default function AdminQuestionnairePage() {
     type: "success" | "error";
     message: string;
   } | null>(null);
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
   const showToast = (type: "success" | "error", message: string) => {
     setNotification({ type, message });
@@ -88,23 +90,39 @@ export default function AdminQuestionnairePage() {
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setFetchError(null);
     try {
       const [qRes, rRes] = await Promise.all([
-        fetch("/api/questions?include_inactive=true&include_answer=true"),
-        fetch("/api/questionnaire/results"),
+        fetch("/api/questions?include_inactive=true&include_answer=true", {
+          credentials: "include",
+          cache: "no-store",
+        }),
+        fetch("/api/questionnaire/results", {
+          credentials: "include",
+          cache: "no-store",
+        }),
       ]);
 
-      if (qRes.ok) {
-        const qData = await qRes.json();
-        setQuestions(Array.isArray(qData.questions) ? qData.questions : []);
+      const qData = await qRes.json().catch(() => null);
+      const rData = await rRes.json().catch(() => null);
+
+      if (!qRes.ok) {
+        throw new Error(
+          qData?.error || `Failed to load questions (HTTP ${qRes.status})`,
+        );
       }
-      if (rRes.ok) {
-        const rData = await rRes.json();
-        setResults(Array.isArray(rData.results) ? rData.results : []);
+      if (!rRes.ok) {
+        throw new Error(
+          rData?.error ||
+            `Failed to load questionnaire results (HTTP ${rRes.status})`,
+        );
       }
-    } catch (err) {
+
+      setQuestions(Array.isArray(qData?.questions) ? qData.questions : []);
+      setResults(Array.isArray(rData?.results) ? rData.results : []);
+    } catch (err: any) {
       console.error("Failed to load questionnaire data:", err);
-      showToast("error", "Failed to load questionnaire data.");
+      setFetchError(err?.message || "Failed to load questionnaire data.");
     } finally {
       setLoading(false);
     }
@@ -318,6 +336,24 @@ export default function AdminQuestionnairePage() {
           </div>
         </div>
 
+        {/* Error Banner */}
+        {fetchError && (
+          <div className="p-3.5 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-700 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <AlertTriangle size={16} className="shrink-0 text-rose-600" />
+              <span className="font-medium">{fetchError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={loadData}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-rose-100 border border-rose-200 text-rose-700 font-semibold transition-colors shrink-0"
+            >
+              <RefreshCw size={12} />
+              <span>Retry</span>
+            </button>
+          </div>
+        )}
+
         {/* Toast Notification */}
         {notification && (
           <div
@@ -440,15 +476,35 @@ export default function AdminQuestionnairePage() {
               <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
                 Configured Questions
               </h3>
-              <span className="text-xs text-slate-500 font-mono">
-                {questions.filter((q) => q.is_active).length} active /{" "}
-                {questions.length} total
-              </span>
+              {loading ? (
+                <span className="inline-block h-4 w-24 bg-slate-200 rounded animate-pulse" />
+              ) : (
+                <span className="text-xs text-slate-500 font-mono">
+                  {questions.filter((q) => q.is_active).length} active /{" "}
+                  {questions.length} total
+                </span>
+              )}
             </div>
 
             {loading ? (
-              <div className="p-8 text-center text-xs text-slate-400">
-                Loading questions...
+              <div className="p-5 space-y-3 animate-pulse">
+                {Array.from({ length: 3 }).map((_, idx) => (
+                  <div
+                    key={`q-skel-${idx}`}
+                    className="p-4 rounded-xl border border-slate-100 bg-white space-y-2.5"
+                  >
+                    <div className="h-3.5 w-32 bg-slate-200 rounded" />
+                    <div className="h-4 w-3/4 bg-slate-200 rounded" />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="h-8 bg-slate-100 rounded-lg" />
+                      <div className="h-8 bg-slate-100 rounded-lg" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : fetchError ? (
+              <div className="p-8 text-center text-xs text-rose-600">
+                Unable to load questions. Click Retry above to try again.
               </div>
             ) : filteredQuestions.length === 0 ? (
               <div className="p-10 text-center space-y-2">
@@ -576,9 +632,13 @@ export default function AdminQuestionnairePage() {
               <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
                 Submitted Questionnaire Scores
               </h3>
-              <span className="text-xs text-slate-500 font-mono">
-                {filteredResults.length} records
-              </span>
+              {loading ? (
+                <span className="inline-block h-4 w-20 bg-slate-200 rounded animate-pulse" />
+              ) : (
+                <span className="text-xs text-slate-500 font-mono">
+                  {filteredResults.length} records
+                </span>
+              )}
             </div>
 
             <div className="overflow-x-auto">
@@ -595,7 +655,28 @@ export default function AdminQuestionnairePage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredResults.length === 0 ? (
+                  {loading ? (
+                    Array.from({ length: 4 }).map((_, idx) => (
+                      <tr key={`res-skel-${idx}`} className="animate-pulse">
+                        <td><div className="h-3.5 w-8 bg-slate-200 rounded" /></td>
+                        <td><div className="h-3.5 w-36 bg-slate-200 rounded" /></td>
+                        <td><div className="h-3.5 w-24 bg-slate-100 rounded" /></td>
+                        <td><div className="h-3.5 w-14 bg-slate-100 rounded" /></td>
+                        <td><div className="h-5 w-12 bg-slate-100 rounded" /></td>
+                        <td><div className="h-3.5 w-28 bg-slate-100 rounded" /></td>
+                        <td><div className="h-6 w-14 bg-slate-100 rounded ml-auto" /></td>
+                      </tr>
+                    ))
+                  ) : fetchError ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        className="text-center py-8 text-xs text-rose-600"
+                      >
+                        Unable to load questionnaire results. Click Retry above.
+                      </td>
+                    </tr>
+                  ) : filteredResults.length === 0 ? (
                     <tr>
                       <td
                         colSpan={7}

@@ -9,6 +9,7 @@
     "build": "next build --webpack",
     "start": "next start",
     "lint": "biome check",
+    "db:migrate": "tsx scripts/migrate.ts",
     "seed": "tsx scripts/seed.ts",
     "seed:attempts": "tsx scripts/inject-attempts.ts",
     "inject:attempts": "tsx scripts/inject-attempts.ts",

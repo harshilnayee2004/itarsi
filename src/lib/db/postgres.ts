@@ -58,21 +58,71 @@ import {
   normalizeSubmoduleId,
 } from "../constants";
 import { DEFAULT_SEED_USERS } from "./seed";
+import type {
+  PaginatedResult,
+  UsersListStats,
+  DashboardSummaryStats,
+} from "@/types";
+import { build7DayBuckets, isRunningAttemptStatusValue as _unusedStatusCheck } from "./utils";
+
+void _unusedStatusCheck;
+
+const POSTGRES_SCHEMA_VERSION = "2027_01_perf_indexes_v1";
+
+const SAFE_USER_SELECT_COLUMNS = [
+  "id",
+  "email",
+  "role",
+  "status",
+  "last_login",
+  "name",
+  "division",
+  "designation",
+  ...ALL_MODULE_PERMISSION_FIELDS,
+].join(", ");
+
+declare global {
+  // eslint-disable-next-line no-var
+  var _pgPools: Map<string, Pool> | undefined;
+  // eslint-disable-next-line no-var
+  var _pgInitPromises: Map<string, Promise<void>> | undefined;
+  // eslint-disable-next-line no-var
+  var _pgSchemaReady: Map<string, string> | undefined;
+  // eslint-disable-next-line no-var
+  var _pgLastSweepMs: Map<string, number> | undefined;
+}
 
 export class PostgresAdapter implements DatabaseAdapter {
   readonly dialect = "postgres" as const;
   private pool: Pool;
+  private poolKey: string;
   private initPromise: Promise<void> | null = null;
 
   constructor(
     connectionString: string,
     ssl?: boolean | { rejectUnauthorized?: boolean },
   ) {
+    this.poolKey = `${connectionString}::${Boolean(ssl)}`;
+
+    if (!global._pgPools) global._pgPools = new Map();
+    if (!global._pgInitPromises) global._pgInitPromises = new Map();
+    if (!global._pgSchemaReady) global._pgSchemaReady = new Map();
+    if (!global._pgLastSweepMs) global._pgLastSweepMs = new Map();
+
+    const existingPool = global._pgPools.get(this.poolKey);
+    if (existingPool) {
+      this.pool = existingPool;
+      return;
+    }
+
+    const parsedMax = Number(process.env.PG_POOL_MAX || 5);
     const config: PoolConfig = {
       connectionString,
-      max: 10,
-      idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 5000,
+      max: Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : 5,
+      min: 0,
+      idleTimeoutMillis: 15000,
+      connectionTimeoutMillis: 15000,
+      allowExitOnIdle: true,
     };
 
     if (ssl) {
@@ -85,13 +135,57 @@ export class PostgresAdapter implements DatabaseAdapter {
     this.pool.on("error", (err) => {
       console.error("Unexpected error on idle PostgreSQL client:", err);
     });
+
+    global._pgPools.set(this.poolKey, this.pool);
   }
 
   public async init(): Promise<void> {
+    if (global._pgSchemaReady?.get(this.poolKey) === POSTGRES_SCHEMA_VERSION) {
+      return;
+    }
+
+    const sharedInFlight = global._pgInitPromises?.get(this.poolKey);
+    if (sharedInFlight) {
+      return sharedInFlight;
+    }
+
     if (!this.initPromise) {
-      this.initPromise = this.initSchema();
+      const p = this.ensureSchemaInitialized().catch((err) => {
+        // Never cache a failed/timed-out init promise in a warm serverless instance
+        this.initPromise = null;
+        global._pgInitPromises?.delete(this.poolKey);
+        global._pgSchemaReady?.delete(this.poolKey);
+        throw err;
+      });
+      this.initPromise = p;
+      global._pgInitPromises?.set(this.poolKey, p);
     }
     return this.initPromise;
+  }
+
+  private async ensureSchemaInitialized(): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      // Fast-path check: run at most 1 lightweight SELECT on cold container startup
+      try {
+        const meta = await client.query(
+          `SELECT version FROM schema_metadata WHERE key = 'schema_version' LIMIT 1`,
+        );
+        if (meta.rows[0]?.version === POSTGRES_SCHEMA_VERSION) {
+          global._pgSchemaReady?.set(this.poolKey, POSTGRES_SCHEMA_VERSION);
+          global._pgInitPromises?.delete(this.poolKey);
+          return;
+        }
+      } catch {
+        // schema_metadata table does not exist yet — run full idempotent schema setup
+      }
+    } finally {
+      client.release();
+    }
+
+    await this.initSchema();
+    global._pgSchemaReady?.set(this.poolKey, POSTGRES_SCHEMA_VERSION);
+    global._pgInitPromises?.delete(this.poolKey);
   }
 
   private async initSchema(): Promise<void> {
@@ -307,9 +401,24 @@ export class PostgresAdapter implements DatabaseAdapter {
           created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
           updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE INDEX IF NOT EXISTS idx_module_sessions_attempt_id ON module_session_entries(attempt_id);
         CREATE INDEX IF NOT EXISTS idx_module_sessions_attempt_user ON module_session_entries(attempt_id, user_id);
         CREATE INDEX IF NOT EXISTS idx_module_sessions_attempt_mod_sub ON module_session_entries(attempt_id, main_module, sub_module);
         CREATE INDEX IF NOT EXISTS idx_module_sessions_user_mod_sub ON module_session_entries(user_id, main_module, sub_module);
+
+        CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+        CREATE INDEX IF NOT EXISTS idx_users_lower_email ON users(LOWER(email));
+        CREATE INDEX IF NOT EXISTS idx_attempts_user_id ON attempts(user_id);
+        CREATE INDEX IF NOT EXISTS idx_attempts_started_at ON attempts(started_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_attempts_user_started ON attempts(user_id, started_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_object_visits_attempt_id ON object_visits(attempt_id);
+        CREATE INDEX IF NOT EXISTS idx_questionnaire_results_user_submitted ON questionnaire_results(user_id, submitted_at DESC);
+
+        CREATE TABLE IF NOT EXISTS schema_metadata (
+          key VARCHAR(100) PRIMARY KEY,
+          version VARCHAR(100) NOT NULL,
+          updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
       `);
 
       // Idempotent seed of ONLY the 4 verified Interior equipment items (never overwrites later syncs)
@@ -336,6 +445,18 @@ export class PostgresAdapter implements DatabaseAdapter {
       if (count === 0) {
         await this.seedInitialData(client);
       }
+
+      // Record schema version so subsequent cold starts skip redundant DDL
+      await client.query(
+        `
+        INSERT INTO schema_metadata (key, version, updated_at)
+        VALUES ('schema_version', $1, CURRENT_TIMESTAMP)
+        ON CONFLICT (key) DO UPDATE SET
+          version = EXCLUDED.version,
+          updated_at = CURRENT_TIMESTAMP
+        `,
+        [POSTGRES_SCHEMA_VERSION],
+      );
     } finally {
       client.release();
     }
@@ -441,8 +562,69 @@ export class PostgresAdapter implements DatabaseAdapter {
 
   public async getAllUsers(): Promise<User[]> {
     await this.init();
-    const res = await this.pool.query("SELECT * FROM users ORDER BY id ASC");
+    const res = await this.pool.query(
+      `SELECT ${SAFE_USER_SELECT_COLUMNS} FROM users ORDER BY id ASC`,
+    );
     return res.rows.map((row: RawUserRow) => mapUserRow(row));
+  }
+
+  public async getUsersPaginated(options?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+  }): Promise<PaginatedResult<User> & { stats: UsersListStats }> {
+    await this.init();
+    const page = Math.max(1, Number(options?.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(options?.limit) || 20));
+    const offset = (page - 1) * limit;
+    const search = (options?.search || "").trim();
+
+    const params: any[] = [];
+    let whereSql = "";
+    if (search) {
+      params.push(`%${search}%`);
+      whereSql = `WHERE (email ILIKE $1 OR COALESCE(name, '') ILIKE $1 OR COALESCE(role, '') ILIKE $1)`;
+    }
+
+    const limitIdx = params.length + 1;
+    const offsetIdx = params.length + 2;
+
+    const [rowsRes, countRes, globalStatsRes] = await Promise.all([
+      this.pool.query(
+        `SELECT ${SAFE_USER_SELECT_COLUMNS} FROM users ${whereSql} ORDER BY id ASC LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+        [...params, limit, offset],
+      ),
+      this.pool.query(
+        `SELECT COUNT(*)::int AS total FROM users ${whereSql}`,
+        params,
+      ),
+      this.pool.query(`
+        SELECT
+          COUNT(*)::int AS total_users,
+          COALESCE(SUM(CASE WHEN status THEN 1 ELSE 0 END), 0)::int AS active_users,
+          COALESCE(SUM(CASE WHEN role = 'admin' THEN 1 ELSE 0 END), 0)::int AS admin_count,
+          COALESCE(SUM(CASE WHEN role != 'admin' THEN 1 ELSE 0 END), 0)::int AS crew_count
+        FROM users
+      `),
+    ]);
+
+    const total = Number(countRes.rows[0]?.total || 0);
+    const gs = globalStatsRes.rows[0] || {};
+    return {
+      items: rowsRes.rows.map((row: RawUserRow) => mapUserRow(row)),
+      pagination: {
+        page,
+        limit,
+        total,
+        total_pages: Math.max(1, Math.ceil(total / limit)),
+      },
+      stats: {
+        total_users: Number(gs.total_users || 0),
+        active_users: Number(gs.active_users || 0),
+        admin_count: Number(gs.admin_count || 0),
+        crew_count: Number(gs.crew_count || 0),
+      },
+    };
   }
 
   public async getUserById(id: number): Promise<User | null> {
@@ -586,9 +768,243 @@ export class PostgresAdapter implements DatabaseAdapter {
 
   // --- Attempts CRUD ---
 
+  private async maybeEndStaleHeartbeatAttempts(minIntervalMs = 15000): Promise<void> {
+    const now = Date.now();
+    const last = global._pgLastSweepMs?.get(this.poolKey) || 0;
+    if (now - last < minIntervalMs) {
+      return;
+    }
+    global._pgLastSweepMs?.set(this.poolKey, now);
+    await this.endStaleHeartbeatAttempts();
+  }
+
+  public async getDashboardStats(options?: {
+    userId?: number;
+    tzOffsetMinutes?: number;
+  }): Promise<DashboardSummaryStats> {
+    await this.init();
+    await this.maybeEndStaleHeartbeatAttempts();
+
+    const hasUser =
+      typeof options?.userId === "number" && Number.isInteger(options.userId);
+    const params: any[] = hasUser ? [options!.userId] : [];
+    const userWhere = hasUser ? "WHERE user_id = $1" : "";
+    const recentWhere = hasUser
+      ? "WHERE user_id = $1 AND started_at >= NOW() - INTERVAL '9 days'"
+      : "WHERE started_at >= NOW() - INTERVAL '9 days'";
+
+    const runningExpr = `(
+      LOWER(TRIM(COALESCE(attempt_status, ''))) IN ('running', 'attempting', 'in_progress', 'in progress')
+      OR (ended_at IS NULL AND LOWER(TRIM(COALESCE(result, ''))) IN ('yet to attempt', 'in progress', 'in_progress'))
+    )`;
+    const effectiveResultExpr = `UPPER(TRIM(COALESCE(
+      NULLIF(TRIM(result), ''),
+      CASE WHEN jsonb_typeof(steps) = 'object' THEN COALESCE(steps->'summary'->>'result', steps->>'result', '') ELSE '' END
+    )))`;
+
+    const [attemptAggRes, recentRes, userAggRes] = await Promise.all([
+      this.pool.query(
+        `
+        SELECT
+          COUNT(*)::int AS total_attempts,
+          COALESCE(SUM(CASE WHEN ${runningExpr} THEN 1 ELSE 0 END), 0)::int AS running_attempts,
+          COALESCE(SUM(CASE WHEN NOT ${runningExpr} AND ${effectiveResultExpr} IN ('PASS', 'PASSED') THEN 1 ELSE 0 END), 0)::int AS total_successful
+        FROM attempts
+        ${userWhere}
+        `,
+        params,
+      ),
+      this.pool.query(
+        `SELECT module_id, started_at FROM attempts ${recentWhere}`,
+        params,
+      ),
+      hasUser
+        ? Promise.resolve({ rows: [{ total_users: 1, active_users: 1 }] })
+        : this.pool.query(`
+            SELECT
+              COUNT(*)::int AS total_users,
+              COALESCE(SUM(CASE WHEN status THEN 1 ELSE 0 END), 0)::int AS active_users
+            FROM users
+          `),
+    ]);
+
+    const agg = attemptAggRes.rows[0] || {};
+    const totalAttempts = Number(agg.total_attempts || 0);
+    const runningAttempts = Number(agg.running_attempts || 0);
+    const totalSuccessful = Number(agg.total_successful || 0);
+    const totalFailed = Math.max(0, totalAttempts - runningAttempts - totalSuccessful);
+    const buckets = build7DayBuckets(
+      recentRes.rows as Array<{ module_id: number; started_at: Date }>,
+      options?.tzOffsetMinutes || 0,
+    );
+    const uAgg = userAggRes.rows[0] || {};
+
+    return {
+      total_users: Number(uAgg.total_users || 0),
+      active_users: Number(uAgg.active_users || 0),
+      total_attempts: totalAttempts,
+      total_successful: totalSuccessful,
+      total_failed: totalFailed,
+      running_attempts: runningAttempts,
+      labels: buckets.labels,
+      recent_attempts_7_days: buckets.recent_attempts_7_days,
+      module_stats: buckets.module_stats,
+      modules_data: buckets.module_stats,
+    };
+  }
+
+  public async getAttemptsPaginated(options?: {
+    page?: number;
+    limit?: number;
+    userId?: number;
+    moduleId?: number;
+    slim?: boolean;
+    includeTelemetry?: boolean;
+  }): Promise<PaginatedResult<Attempt>> {
+    await this.init();
+    await this.maybeEndStaleHeartbeatAttempts();
+
+    const page = Math.max(1, Number(options?.page) || 1);
+    const limit = Math.min(200, Math.max(1, Number(options?.limit) || 20));
+    const offset = (page - 1) * limit;
+    const slim = Boolean(options?.slim);
+    const includeTelemetry =
+      options?.includeTelemetry !== undefined ? options.includeTelemetry : !slim;
+
+    const conditions: string[] = [];
+    const params: any[] = [];
+    if (options?.userId !== undefined) {
+      params.push(options.userId);
+      conditions.push(`a.user_id = $${params.length}`);
+    }
+    if (options?.moduleId !== undefined) {
+      params.push(options.moduleId);
+      conditions.push(`a.module_id = $${params.length}`);
+    }
+    const whereSql =
+      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+    const limitIdx = params.length + 1;
+    const offsetIdx = params.length + 2;
+
+    const [countRes, rowsRes] = await Promise.all([
+      this.pool.query(
+        `SELECT COUNT(*)::int AS total FROM attempts a ${whereSql}`,
+        params,
+      ),
+      this.pool.query(
+        `
+        SELECT
+          a.id, a.attempt_number, a.user_id, a.module_id, a.started_at, a.ended_at,
+          a.result, a.steps, a.attempt_status, a.last_seen_at, a.end_reason,
+          u.email AS user_email, u.name AS user_name,
+          u.division AS user_division, u.designation AS user_designation
+        FROM attempts a
+        LEFT JOIN users u ON a.user_id = u.id
+        ${whereSql}
+        ORDER BY a.id DESC
+        LIMIT $${limitIdx} OFFSET $${offsetIdx}
+        `,
+        [...params, limit, offset],
+      ),
+    ]);
+
+    const total = Number(countRes.rows[0]?.total || 0);
+    const rawRows = rowsRes.rows as RawAttemptRow[];
+    if (rawRows.length === 0) {
+      return {
+        items: [],
+        pagination: {
+          page,
+          limit,
+          total,
+          total_pages: Math.max(1, Math.ceil(total / limit)),
+        },
+      };
+    }
+
+    let visitsByAttempt = new Map<number, ObjectVisit[]>();
+    let sessionsByAttempt = new Map<number, ModuleSessionEntry[]>();
+    let catalogItems: EquipmentCatalogItem[] = [];
+    let syncedSubmodules = new Set<string>();
+
+    if (includeTelemetry) {
+      const attemptIds = rawRows.map((r) => Number(r.id));
+      const [visitsRes, sessionsRes, catalogRes, synced] = await Promise.all([
+        this.pool.query(
+          `SELECT id, attempt_id, user_id, module_id, submodule_id, object_id, object_name, visited_at
+           FROM object_visits
+           WHERE attempt_id = ANY($1::int[])
+           ORDER BY id ASC`,
+          [attemptIds],
+        ),
+        this.pool.query(
+          `SELECT id, entry_id, user_id, attempt_id, module_id, main_module, sub_module,
+                  entry_sequence, entry_timestamp_utc, exit_timestamp_utc, duration_seconds,
+                  is_open, closed_reason, created_at, updated_at
+           FROM module_session_entries
+           WHERE attempt_id = ANY($1::int[])
+           ORDER BY entry_sequence ASC, id ASC`,
+          [attemptIds],
+        ),
+        this.pool.query(
+          `SELECT id, object_id, equipment_name, module_id, main_module, submodule_id,
+                  sub_module_name, is_eligible, catalog_version, created_at, updated_at
+           FROM equipment_catalog
+           ORDER BY id ASC`,
+        ),
+        this.getSyncedSubmoduleKeys(),
+      ]);
+
+      catalogItems = (catalogRes.rows as RawEquipmentCatalogRow[]).map(
+        mapEquipmentCatalogRow,
+      );
+      syncedSubmodules = synced;
+
+      for (const vr of visitsRes.rows as RawObjectVisitRow[]) {
+        const mapped = mapObjectVisitRow(vr);
+        const list = visitsByAttempt.get(mapped.attempt_id) ?? [];
+        list.push(mapped);
+        visitsByAttempt.set(mapped.attempt_id, list);
+      }
+
+      for (const sr of sessionsRes.rows as RawModuleSessionEntryRow[]) {
+        const mapped = mapModuleSessionEntryRow(sr);
+        const list = sessionsByAttempt.get(mapped.attempt_id) ?? [];
+        list.push(mapped);
+        sessionsByAttempt.set(mapped.attempt_id, list);
+      }
+    }
+
+    const items = rawRows.map((row) => {
+      const attempt = mapAttemptRow(row, { slim });
+      if (includeTelemetry) {
+        attempt.object_visits = groupObjectVisitsBySubmodule(
+          visitsByAttempt.get(attempt.id) ?? [],
+          catalogItems,
+          syncedSubmodules,
+        );
+        attempt.module_sessions = summarizeModuleSessions(
+          sessionsByAttempt.get(attempt.id) ?? [],
+        );
+      }
+      return attempt;
+    });
+
+    return {
+      items,
+      pagination: {
+        page,
+        limit,
+        total,
+        total_pages: Math.max(1, Math.ceil(total / limit)),
+      },
+    };
+  }
+
   public async getAllAttempts(): Promise<Attempt[]> {
     await this.init();
-    await this.endStaleHeartbeatAttempts();
+    await this.maybeEndStaleHeartbeatAttempts();
     const res = await this.pool.query(`
       SELECT 
         a.*,
@@ -682,25 +1098,27 @@ export class PostgresAdapter implements DatabaseAdapter {
     );
     if (res.rows.length === 0) return null;
     const attempt = mapAttemptRow(res.rows[0] as RawAttemptRow);
-    const visitsRes = await this.pool.query(
-      `SELECT * FROM object_visits WHERE attempt_id = $1 ORDER BY id ASC`,
-      [id],
-    );
-    const catalogRes = await this.pool.query(
-      `SELECT * FROM equipment_catalog ORDER BY id ASC`,
-    );
+    const [visitsRes, catalogRes, syncedSubmodules, sessionsRes] = await Promise.all([
+      this.pool.query(
+        `SELECT * FROM object_visits WHERE attempt_id = $1 ORDER BY id ASC`,
+        [id],
+      ),
+      this.pool.query(
+        `SELECT * FROM equipment_catalog ORDER BY id ASC`,
+      ),
+      this.getSyncedSubmoduleKeys(),
+      this.pool.query(
+        `SELECT * FROM module_session_entries WHERE attempt_id = $1 ORDER BY entry_sequence ASC, id ASC`,
+        [id],
+      ),
+    ]);
     const catalogItems = (catalogRes.rows as RawEquipmentCatalogRow[]).map(
       mapEquipmentCatalogRow,
     );
-    const syncedSubmodules = await this.getSyncedSubmoduleKeys();
     attempt.object_visits = groupObjectVisitsBySubmodule(
       (visitsRes.rows as RawObjectVisitRow[]).map(mapObjectVisitRow),
       catalogItems,
       syncedSubmodules,
-    );
-    const sessionsRes = await this.pool.query(
-      `SELECT * FROM module_session_entries WHERE attempt_id = $1 ORDER BY entry_sequence ASC, id ASC`,
-      [id],
     );
     attempt.module_sessions = summarizeModuleSessions(
       (sessionsRes.rows as RawModuleSessionEntryRow[]).map(
@@ -1298,24 +1716,24 @@ export class PostgresAdapter implements DatabaseAdapter {
     submoduleId?: string,
   ): Promise<AttemptObjectVisitsSummary> {
     await this.init();
-    const res =
+    const [res, catalogRes, syncedSubmodules] = await Promise.all([
       moduleId !== undefined
-        ? await this.pool.query(
+        ? this.pool.query(
             `SELECT * FROM object_visits WHERE attempt_id = $1 AND module_id = $2 ORDER BY id ASC`,
             [attemptId, moduleId],
           )
-        : await this.pool.query(
+        : this.pool.query(
             `SELECT * FROM object_visits WHERE attempt_id = $1 ORDER BY id ASC`,
             [attemptId],
-          );
-
-    const catalogRes = await this.pool.query(
-      `SELECT * FROM equipment_catalog ORDER BY id ASC`,
-    );
+          ),
+      this.pool.query(
+        `SELECT * FROM equipment_catalog ORDER BY id ASC`,
+      ),
+      this.getSyncedSubmoduleKeys(),
+    ]);
     const catalogItems = (catalogRes.rows as RawEquipmentCatalogRow[]).map(
       mapEquipmentCatalogRow,
     );
-    const syncedSubmodules = await this.getSyncedSubmoduleKeys();
 
     const visits = (res.rows as RawObjectVisitRow[]).map(mapObjectVisitRow);
     return buildAttemptObjectVisitsSummary(
@@ -2261,6 +2679,10 @@ export class PostgresAdapter implements DatabaseAdapter {
   }
 
   public async close(): Promise<void> {
+    global._pgPools?.delete(this.poolKey);
+    global._pgInitPromises?.delete(this.poolKey);
+    global._pgSchemaReady?.delete(this.poolKey);
+    global._pgLastSweepMs?.delete(this.poolKey);
     await this.pool.end();
   }
 }

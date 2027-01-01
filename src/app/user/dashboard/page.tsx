@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import UserLayout from "@/components/layout/UserLayout";
 import ModuleBarChart from "@/components/dashboard/ModuleBarChart";
 import PassFailPieChart from "@/components/dashboard/PassFailPieChart";
@@ -11,37 +11,98 @@ import {
   getDisplayObjectVisits,
 } from "@/components/attempts/ObjectVisitsSummary";
 import { useAppStore } from "@/lib/store";
-import { Attempt, QuestionnaireResult } from "@/types";
-import { Timer, CheckCircle2, XCircle, Activity, Eye, Trophy } from "lucide-react";
+import { Attempt, DashboardSummaryStats, QuestionnaireResult } from "@/types";
+import {
+  Timer,
+  CheckCircle2,
+  XCircle,
+  Eye,
+  Trophy,
+  AlertTriangle,
+  RefreshCw,
+} from "lucide-react";
 
 export default function UserDashboardPage() {
-  const { currentUser, getUserDashboardStats } = useAppStore();
-  const [mounted, setMounted] = useState(false);
+  const { currentUser, loading: authLoading } = useAppStore();
   const [selectedAttempt, setSelectedAttempt] = useState<Attempt | null>(null);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
-  const [questionnaireResults, setQuestionnaireResults] = useState<QuestionnaireResult[]>([]);
+  const [dashboardStats, setDashboardStats] =
+    useState<DashboardSummaryStats | null>(null);
+  const [recentAttempts, setRecentAttempts] = useState<Attempt[]>([]);
+  const [questionnaireResults, setQuestionnaireResults] = useState<
+    QuestionnaireResult[]
+  >([]);
+  const [loadingData, setLoadingData] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  useEffect(() => {
+  const loadUserDashboard = useCallback(async () => {
     if (!currentUser?.id) return;
-    fetch(`/api/questionnaire/results?user_id=${currentUser.id}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data && Array.isArray(data.results)) {
-          setQuestionnaireResults(data.results);
-        }
-      })
-      .catch(() => {});
+    setLoadingData(true);
+    setFetchError(null);
+    try {
+      const tzOffset = new Date().getTimezoneOffset();
+      const [dashRes, quizRes] = await Promise.all([
+        fetch(
+          `/api/dashboard?user_id=${currentUser.id}&tz_offset=${tzOffset}&recent_limit=20&include_telemetry=true`,
+          {
+            credentials: "include",
+            cache: "no-store",
+          },
+        ),
+        fetch(`/api/questionnaire/results?user_id=${currentUser.id}`, {
+          credentials: "include",
+          cache: "no-store",
+        }),
+      ]);
+
+      const dashJson = await dashRes.json().catch(() => null);
+      if (!dashRes.ok) {
+        throw new Error(
+          dashJson?.error || `Failed to load dashboard (HTTP ${dashRes.status})`,
+        );
+      }
+
+      const quizJson = await quizRes.json().catch(() => null);
+      if (!quizRes.ok) {
+        throw new Error(
+          quizJson?.error ||
+            `Failed to load questionnaire results (HTTP ${quizRes.status})`,
+        );
+      }
+
+      setDashboardStats(dashJson?.stats || null);
+      setRecentAttempts(
+        Array.isArray(dashJson?.recent_attempts) ? dashJson.recent_attempts : [],
+      );
+      setQuestionnaireResults(
+        quizJson && Array.isArray(quizJson.results) ? quizJson.results : [],
+      );
+    } catch (err: any) {
+      setFetchError(err?.message || "Failed to load crew dashboard.");
+    } finally {
+      setLoadingData(false);
+    }
   }, [currentUser?.id]);
 
-  if (!mounted) {
+  useEffect(() => {
+    if (authLoading) return;
+    if (!currentUser?.id) {
+      setLoadingData(false);
+      return;
+    }
+    loadUserDashboard();
+  }, [authLoading, currentUser?.id, loadUserDashboard]);
+
+  const isLoading = authLoading || loadingData;
+
+  if (isLoading) {
     return (
       <UserLayout>
         <div className="animate-pulse space-y-5">
-          <div className="h-6 w-48 bg-slate-200 rounded" />
+          <div className="space-y-1.5">
+            <div className="h-6 w-48 bg-slate-200 rounded" />
+            <div className="h-3.5 w-80 bg-slate-100 rounded" />
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="h-24 bg-slate-100 rounded-xl" />
             <div className="h-24 bg-slate-100 rounded-xl" />
@@ -51,12 +112,20 @@ export default function UserDashboardPage() {
             <div className="h-80 bg-slate-100 rounded-xl" />
             <div className="h-80 bg-slate-100 rounded-xl" />
           </div>
+          <div className="h-56 bg-slate-100 rounded-xl" />
         </div>
       </UserLayout>
     );
   }
 
-  const userStats = getUserDashboardStats(currentUser?.id);
+  const userStats = {
+    labels: dashboardStats?.labels ?? [],
+    modules_data: dashboardStats?.modules_data ?? [],
+    total_attempts: dashboardStats?.total_attempts ?? 0,
+    total_successful: dashboardStats?.total_successful ?? 0,
+    total_failed: dashboardStats?.total_failed ?? 0,
+    recent_attempts: recentAttempts,
+  };
 
   const handleViewAttempt = (attempt: Attempt) => {
     setSelectedAttempt(attempt);
@@ -147,6 +216,24 @@ export default function UserDashboardPage() {
             {currentUser?.email || "Crew Member"}.
           </p>
         </div>
+
+        {/* Error Banner */}
+        {fetchError && (
+          <div className="p-3.5 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-700 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <AlertTriangle size={16} className="shrink-0 text-rose-600" />
+              <span className="font-medium">{fetchError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={loadUserDashboard}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-rose-100 border border-rose-200 text-rose-700 font-semibold transition-colors shrink-0"
+            >
+              <RefreshCw size={12} />
+              <span>Retry</span>
+            </button>
+          </div>
+        )}
 
         {/* 3 Summary Stat Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -271,7 +358,16 @@ export default function UserDashboardPage() {
                 </tr>
               </thead>
               <tbody>
-                {!userStats.recent_attempts ||
+                {fetchError ? (
+                  <tr>
+                    <td
+                      colSpan={8}
+                      className="text-center py-8 text-xs text-rose-600"
+                    >
+                      Unable to load attempts. Click Retry above to try again.
+                    </td>
+                  </tr>
+                ) : !userStats.recent_attempts ||
                 userStats.recent_attempts.length === 0 ? (
                   <tr>
                     <td
@@ -399,7 +495,16 @@ export default function UserDashboardPage() {
                 </tr>
               </thead>
               <tbody>
-                {questionnaireResults.length === 0 ? (
+                {fetchError ? (
+                  <tr>
+                    <td
+                      colSpan={4}
+                      className="text-center py-6 text-xs text-rose-600"
+                    >
+                      Unable to load questionnaire scores. Click Retry above.
+                    </td>
+                  </tr>
+                ) : questionnaireResults.length === 0 ? (
                   <tr>
                     <td
                       colSpan={4}
